@@ -34,7 +34,44 @@ web/
   public/manifest.webmanifest
 ```
 
-## Deploy
+## Tự deploy bằng GitHub Actions
+
+Mỗi lần push lên `main` (hoặc bấm *Run workflow* trong tab Actions), workflow `.github/workflows/deploy.yml` sẽ:
+chạy test → áp migration D1 → deploy Worker → build giao diện với URL của Worker → deploy lên Pages.
+
+Thiết lập một lần:
+
+1. **Tạo API token Cloudflare**: dashboard → My Profile → API Tokens → Create Token → *Custom token* với quyền:
+   - Account → **Workers Scripts**: Edit
+   - Account → **D1**: Edit
+   - Account → **Cloudflare Pages**: Edit
+   - Account → **Account Settings**: Read
+   - User → **Memberships**: Read (cho Wrangler)
+2. **Tạo database D1** (trên máy, đã `npx wrangler login`):
+   ```bash
+   npx wrangler d1 create todo-pwa
+   ```
+3. **Tạo khoá VAPID**: `cd worker && npm install && npm run vapid`
+4. Trong GitHub repo → **Settings → Secrets and variables → Actions**, thêm:
+
+   | Loại | Tên | Giá trị |
+   |---|---|---|
+   | Secret | `CLOUDFLARE_API_TOKEN` | token ở bước 1 |
+   | Secret | `CLOUDFLARE_ACCOUNT_ID` | Account ID (cột phải trang Workers & Pages) |
+   | Secret | `VAPID_PRIVATE_KEY` | khoá riêng ở bước 3 |
+   | Variable | `D1_DATABASE_ID` | `database_id` ở bước 2 |
+   | Variable | `VAPID_PUBLIC_KEY` | khoá công khai ở bước 3 |
+   | Variable | `VAPID_SUBJECT` | `mailto:email-cua-ban@...` |
+   | Variable *(tuỳ chọn)* | `ALLOWED_ORIGINS` | vd `https://todo-pwa.pages.dev` |
+   | Variable *(tuỳ chọn)* | `ALLOW_REGISTRATION` | `false` để tắt đăng ký |
+   | Variable *(tuỳ chọn)* | `PAGES_PROJECT` | tên project Pages, mặc định `todo-pwa` |
+   | Variable *(tuỳ chọn)* | `API_URL` | URL API nếu dùng domain riêng thay cho `*.workers.dev` |
+
+5. Vào tab **Actions → Deploy to Cloudflare → Run workflow** (hoặc push một commit).
+
+Các giá trị trong bảng được điền vào `wrangler.toml` lúc chạy workflow, nên không cần sửa file đó trong repo.
+
+## Deploy thủ công
 
 Cần Node 20+ và tài khoản Cloudflare. Đăng nhập một lần:
 

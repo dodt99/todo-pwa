@@ -7,10 +7,11 @@
 
 ## Tính năng
 
-- Đăng ký / đăng nhập bằng username + mật khẩu (mật khẩu băm PBKDF2-SHA256, phiên đăng nhập 30 ngày)
+- Đăng ký / đăng nhập bằng username + mật khẩu (mật khẩu băm PBKDF2-SHA256, phiên đăng nhập 30 ngày, tối đa 10 lần thử mỗi phút)
 - Thêm, sửa, xoá việc; đánh dấu xong / bỏ đánh dấu
 - Hạn chót, ghi chú; việc quá hạn hiện màu đỏ, sắp đến hạn (< 24h) màu vàng
 - Việc định kỳ: lặp theo ngày / tuần / tháng, mỗi N kỳ. Đánh xong thì hạn tự chuyển sang kỳ kế tiếp
+  (lặp theo tháng giữ đúng ngày gốc: 31/01 → 28/02 → 31/03)
 - Thông báo đẩy:
   - **Sắp hết hạn**: mỗi việc chọn nhắc trước 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày
   - **Việc định kỳ đến hạn**: báo khi tới lúc làm
@@ -64,6 +65,7 @@ Thiết lập một lần:
    | Variable | `VAPID_SUBJECT` | `mailto:email-cua-ban@...` |
    | Variable *(tuỳ chọn)* | `ALLOWED_ORIGINS` | vd `https://todo-pwa.pages.dev` |
    | Variable *(tuỳ chọn)* | `ALLOW_REGISTRATION` | `false` để tắt đăng ký |
+   | Variable *(tuỳ chọn)* | `PBKDF2_ITERATIONS` | số vòng băm mật khẩu, mặc định `100000`; hạ xuống (vd `50000`) nếu dùng gói Workers Free mà đăng nhập hay lỗi 1102 |
    | Variable *(tuỳ chọn)* | `PAGES_PROJECT` | tên project Pages, mặc định `todo-pwa` |
    | Variable *(tuỳ chọn)* | `API_URL` | URL API nếu dùng domain riêng thay cho `*.workers.dev` |
 
@@ -146,4 +148,4 @@ Test: `cd worker && npm test`.
 
 - Bấm biểu tượng 🔕 ở góc trên để bật thông báo; app sẽ gửi một thông báo thử.
 - **iPhone/iPad** (iOS 16.4+): phải mở bằng Safari → Chia sẻ → **Thêm vào MH chính**, rồi mở app từ màn hình chính mới bật được thông báo.
-- Thời gian trong nội dung thông báo hiển thị theo `TZ_OFFSET_MINUTES` (mặc định +7, giờ Việt Nam).
+- Giờ trong nội dung thông báo theo múi giờ thiết bị của từng người (lấy khi đăng nhập/mở app); `TZ_OFFSET_MINUTES` chỉ là mặc định.

@@ -20,3 +20,10 @@ test('nextDue skips missed periods', () => {
   assert.equal(nextDue(0, 'day', 1, 5.5 * DAY), 6 * DAY);
   assert.equal(nextDue(10 * DAY, 'day', 1, 0), 11 * DAY);
 });
+test('monthly anchor day does not drift after a short month', () => {
+  let t = Date.UTC(2027, 0, 31, 2); // 31/01
+  t = step(t, 'month', 1, 0, 31);
+  assert.equal(new Date(t).toISOString().slice(0, 10), '2027-02-28');
+  t = step(t, 'month', 1, 0, 31);
+  assert.equal(new Date(t).toISOString().slice(0, 10), '2027-03-31');
+});

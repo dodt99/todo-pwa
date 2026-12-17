@@ -49,6 +49,7 @@ jobs:
           D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
           VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT }}
         run: |
           missing=""
           [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing secret:CLOUDFLARE_API_TOKEN"
@@ -56,6 +57,9 @@ jobs:
           [ -n "$VAPID_PRIVATE_KEY" ] || missing="$missing secret:VAPID_PRIVATE_KEY"
           [ -n "$D1_DATABASE_ID" ] || missing="$missing variable:D1_DATABASE_ID"
           [ -n "$VAPID_PUBLIC_KEY" ] || missing="$missing variable:VAPID_PUBLIC_KEY"
+          if [ -z "$VAPID_SUBJECT" ]; then
+            echo "::warning::Chưa đặt variable VAPID_SUBJECT (mailto:email-cua-ban). Một số dịch vụ push, nhất là của Apple, có thể từ chối địa chỉ mặc định."
+          fi
           if [ -n "$missing" ]; then
             echo "::error::Thiếu cấu hình trong Settings → Secrets and variables → Actions:$missing"
             exit 1
@@ -69,6 +73,7 @@ jobs:
           VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT }}
           ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
           ALLOW_REGISTRATION: ${{ vars.ALLOW_REGISTRATION }}
+          PBKDF2_ITERATIONS: ${{ vars.PBKDF2_ITERATIONS }}
         run: |
           set_var() { # replace `KEY = "..."` with an env value when it is set
             [ -n "$2" ] || return 0
@@ -79,7 +84,8 @@ jobs:
           set_var VAPID_SUBJECT "$VAPID_SUBJECT"
           set_var ALLOWED_ORIGINS "$ALLOWED_ORIGINS"
           set_var ALLOW_REGISTRATION "$ALLOW_REGISTRATION"
-          grep -E '^(database_id|VAPID_PUBLIC_KEY|VAPID_SUBJECT|ALLOWED_ORIGINS|ALLOW_REGISTRATION) =' wrangler.toml
+          set_var PBKDF2_ITERATIONS "$PBKDF2_ITERATIONS"
+          grep -E '^(database_id|VAPID_PUBLIC_KEY|VAPID_SUBJECT|ALLOWED_ORIGINS|ALLOW_REGISTRATION|PBKDF2_ITERATIONS) =' wrangler.toml
 
       - run: npm ci
         working-directory: worker

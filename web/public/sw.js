@@ -1,5 +1,5 @@
 // Service worker: offline app shell + Web Push.
-const CACHE = 'todo-v1';
+const CACHE = 'todo-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -33,20 +33,26 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Static assets (hashed by Vite): cache first, then network.
-  e.respondWith(
-    caches.match(req).then(
-      (hit) =>
-        hit ||
-        fetch(req).then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
-          }
-          return res;
-        }),
-    ),
-  );
+  // Hashed build output and icons never change under the same URL: cache first.
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
+    e.respondWith(
+      caches.match(req).then(
+        (hit) =>
+          hit ||
+          fetch(req).then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put(req, copy));
+            }
+            return res;
+          }),
+      ),
+    );
+    return;
+  }
+
+  // Everything else (manifest, dev-server modules…): network, falling back to cache offline.
+  e.respondWith(fetch(req).catch(() => caches.match(req)));
 });
 
 self.addEventListener('push', (e) => {

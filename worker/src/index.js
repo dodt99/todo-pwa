@@ -1,6 +1,6 @@
-import { hashPassword, verifyPassword, createSession, getUser, deleteSession } from './auth.js';
+import { hashPassword, verifyPassword, createSession, getUser, deleteSession, iterationsFrom } from './auth.js';
 import { pushToUser } from './webpush.js';
-import { nextDue } from './recurrence.js';
+import { nextDue, localDay } from './recurrence.js';
 
 const UNITS = new Set(['day', 'week', 'month']);
 
@@ -28,12 +28,37 @@ const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
 async function body(request) {
+  let data;
   try {
-    return await request.json();
+    data = await request.json();
   } catch {
     throw new HttpError(400, 'Dữ liệu không hợp lệ');
   }
+  if (!data || typeof data !== 'object') throw new HttpError(400, 'Dữ liệu không hợp lệ');
+  return data;
 }
+
+const defaultTz = (env) => parseInt(env.TZ_OFFSET_MINUTES ?? '420', 10) || 0;
+const userTz = (user, env) => user.tz_offset ?? defaultTz(env);
+
+/** Valid timezone offset in minutes east of UTC, or null. */
+function tzInput(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= -720 && n <= 840 ? n : null;
+}
+
+/** Rate limit via the optional AUTH_LIMITER binding; no binding = no limit. */
+async function rateLimit(env, ...keys) {
+  if (!env.AUTH_LIMITER) return;
+  for (const key of keys) {
+    const { success } = await env.AUTH_LIMITER.limit({ key });
+    if (!success) throw new HttpError(429, 'Thử quá nhiều lần, vui lòng đợi 1 phút');
+  }
+}
+
+/** Day of month to keep for monthly tasks, in the user's timezone. */
+const anchorFor = (t, tz) => (t.repeatUnit === 'month' && t.dueAt != null ? localDay(t.dueAt, tz) : null);
 
 function rowToTask(r) {
   return {
@@ -80,8 +105,11 @@ async function handle(request, env) {
   const db = env.DB;
 
   // ---------- public ----------
+  const ip = request.headers.get('CF-Connecting-IP') || 'local';
+
   if (path === '/api/register' && method === 'POST') {
     if (env.ALLOW_REGISTRATION === 'false') throw new HttpError(403, 'Đăng ký đang tắt');
+    await rateLimit(env, `ip:${ip}`);
     const b = await body(request);
     const username = String(b.username ?? '').trim();
     const password = String(b.password ?? '');
@@ -90,22 +118,48 @@ async function handle(request, env) {
     if (password.length < 6) throw new HttpError(400, 'Mật khẩu tối thiểu 6 ký tự');
     const exists = await db.prepare('SELECT 1 FROM users WHERE username = ?').bind(username).first();
     if (exists) throw new HttpError(409, 'Username đã tồn tại');
-    const { hash, salt } = await hashPassword(password);
-    const res = await db
-      .prepare('INSERT INTO users (username, pw_hash, salt, created_at) VALUES (?, ?, ?, ?)')
-      .bind(username, hash, salt, Date.now())
-      .run();
+    const { hash, salt } = await hashPassword(password, iterationsFrom(env));
+    const tz = tzInput(b.tzOffset);
+    let res;
+    try {
+      res = await db
+        .prepare('INSERT INTO users (username, pw_hash, salt, tz_offset, created_at) VALUES (?, ?, ?, ?, ?)')
+        .bind(username, hash, salt, tz, Date.now())
+        .run();
+    } catch (e) {
+      // Two sign-ups racing for the same name.
+      if (String(e).includes('UNIQUE')) throw new HttpError(409, 'Username đã tồn tại');
+      throw e;
+    }
     const userId = res.meta.last_row_id;
-    return json({ token: await createSession(db, userId), user: { id: userId, username } }, 201);
+    return json(
+      { token: await createSession(db, userId), user: { id: userId, username, tzOffset: tz ?? defaultTz(env) } },
+      201,
+    );
   }
 
   if (path === '/api/login' && method === 'POST') {
     const b = await body(request);
     const username = String(b.username ?? '').trim();
+    await rateLimit(env, `ip:${ip}`, `user:${username.toLowerCase()}`);
     const user = await db.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
-    if (!user || !(await verifyPassword(String(b.password ?? ''), user.salt, user.pw_hash)))
-      throw new HttpError(401, 'Sai username hoặc mật khẩu');
-    return json({ token: await createSession(db, user.id), user: { id: user.id, username: user.username } });
+    const password = String(b.password ?? '');
+    const iterations = iterationsFrom(env);
+    const check = user ? await verifyPassword(password, user.salt, user.pw_hash, iterations) : { ok: false };
+    if (!check.ok) throw new HttpError(401, 'Sai username hoặc mật khẩu');
+    if (check.rehash) {
+      const { hash, salt } = await hashPassword(password, iterations);
+      await db.prepare('UPDATE users SET pw_hash = ?, salt = ? WHERE id = ?').bind(hash, salt, user.id).run();
+    }
+    const tz = tzInput(b.tzOffset);
+    if (tz !== null && tz !== user.tz_offset) {
+      await db.prepare('UPDATE users SET tz_offset = ? WHERE id = ?').bind(tz, user.id).run();
+      user.tz_offset = tz;
+    }
+    return json({
+      token: await createSession(db, user.id),
+      user: { id: user.id, username: user.username, tzOffset: userTz(user, env) },
+    });
   }
 
   if (path === '/api/push/key' && method === 'GET') {
@@ -116,7 +170,16 @@ async function handle(request, env) {
   const user = await getUser(request, db);
   if (!user) throw new HttpError(401, 'Chưa đăng nhập');
 
-  if (path === '/api/me' && method === 'GET') return json({ user });
+  if (path === '/api/me' && method === 'GET') {
+    return json({ user: { id: user.id, username: user.username, tzOffset: userTz(user, env) } });
+  }
+
+  if (path === '/api/me' && method === 'PUT') {
+    const tz = tzInput((await body(request)).tzOffset);
+    if (tz === null) throw new HttpError(400, 'Múi giờ không hợp lệ');
+    await db.prepare('UPDATE users SET tz_offset = ? WHERE id = ?').bind(tz, user.id).run();
+    return json({ user: { id: user.id, username: user.username, tzOffset: tz } });
+  }
 
   if (path === '/api/logout' && method === 'POST') {
     await deleteSession(request, db);
@@ -139,10 +202,22 @@ async function handle(request, env) {
     const now = Date.now();
     const row = await db
       .prepare(
-        `INSERT INTO tasks (user_id, title, notes, due_at, repeat_unit, repeat_every, remind_before, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+        `INSERT INTO tasks (user_id, title, notes, due_at, repeat_unit, repeat_every, remind_before, anchor_day,
+           created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       )
-      .bind(user.id, t.title, t.notes, t.dueAt, t.repeatUnit, t.repeatEvery, t.remindBefore, now, now)
+      .bind(
+        user.id,
+        t.title,
+        t.notes,
+        t.dueAt,
+        t.repeatUnit,
+        t.repeatEvery,
+        t.remindBefore,
+        anchorFor(t, userTz(user, env)),
+        now,
+        now,
+      )
       .first();
     return json({ task: rowToTask(row) }, 201);
   }
@@ -153,13 +228,18 @@ async function handle(request, env) {
     const current = await ownTask(db, user.id, id);
 
     if (m[2] && method === 'POST') {
-      const b = await request.json().catch(() => ({}));
       const now = Date.now();
       let row;
       if (!current.done && current.repeat_unit && current.due_at != null) {
         // Recurring: completing moves the deadline to the next period and keeps the task open.
-        const tz = Number.isFinite(b.tzOffset) ? b.tzOffset : 0;
-        const next = nextDue(current.due_at, current.repeat_unit, current.repeat_every, now, tz);
+        const next = nextDue(
+          current.due_at,
+          current.repeat_unit,
+          current.repeat_every,
+          now,
+          userTz(user, env),
+          current.anchor_day,
+        );
         row = await db
           .prepare(
             `UPDATE tasks SET due_at = ?, done_at = ?, reminded_for = NULL, notified_for = NULL, updated_at = ?
@@ -180,10 +260,15 @@ async function handle(request, env) {
     if (!m[2] && method === 'PUT') {
       const t = taskInput(await body(request));
       const dueChanged = t.dueAt !== current.due_at || t.remindBefore !== current.remind_before;
+      // Keep the original day of month unless the schedule itself was changed.
+      const anchor =
+        t.dueAt === current.due_at && t.repeatUnit === current.repeat_unit
+          ? current.anchor_day ?? anchorFor(t, userTz(user, env))
+          : anchorFor(t, userTz(user, env));
       const row = await db
         .prepare(
           `UPDATE tasks SET title = ?, notes = ?, due_at = ?, repeat_unit = ?, repeat_every = ?, remind_before = ?,
-             reminded_for = ?, notified_for = ?, updated_at = ?
+             anchor_day = ?, reminded_for = ?, notified_for = ?, updated_at = ?
            WHERE id = ? RETURNING *`,
         )
         .bind(
@@ -193,6 +278,7 @@ async function handle(request, env) {
           t.repeatUnit,
           t.repeatEvery,
           t.remindBefore,
+          anchor,
           dueChanged ? null : current.reminded_for,
           dueChanged ? null : current.notified_for,
           Date.now(),
@@ -245,20 +331,27 @@ function fmtTime(ms, tzOffsetMin) {
 }
 
 /** Cron: "due soon" reminders for any task, and "due now" pushes for recurring tasks. */
+// Caps work per cron run so a backlog cannot hit the Worker's subrequest/CPU limits;
+// anything left over is picked up 5 minutes later.
+const CRON_BATCH = 20;
+
 export async function runReminders(env, now = Date.now()) {
   const db = env.DB;
-  const tz = parseInt(env.TZ_OFFSET_MINUTES ?? '420', 10);
+  const fallbackTz = defaultTz(env);
   let count = 0;
 
   const { results: soon } = await db
     .prepare(
-      `SELECT * FROM tasks WHERE done = 0 AND due_at IS NOT NULL AND remind_before IS NOT NULL
-         AND due_at > ? AND due_at - remind_before * 60000 <= ?
-         AND (reminded_for IS NULL OR reminded_for != due_at)`,
+      `SELECT t.*, u.tz_offset FROM tasks t JOIN users u ON u.id = t.user_id
+       WHERE t.done = 0 AND t.due_at IS NOT NULL AND t.remind_before IS NOT NULL
+         AND t.due_at > ? AND t.due_at - t.remind_before * 60000 <= ?
+         AND (t.reminded_for IS NULL OR t.reminded_for != t.due_at)
+       ORDER BY t.due_at LIMIT ?`,
     )
-    .bind(now, now)
+    .bind(now, now, CRON_BATCH)
     .all();
   for (const t of soon) {
+    const tz = t.tz_offset ?? fallbackTz;
     await pushToUser(
       db,
       t.user_id,
@@ -272,9 +365,10 @@ export async function runReminders(env, now = Date.now()) {
   const { results: due } = await db
     .prepare(
       `SELECT * FROM tasks WHERE done = 0 AND repeat_unit IS NOT NULL AND due_at IS NOT NULL AND due_at <= ?
-         AND (notified_for IS NULL OR notified_for != due_at)`,
+         AND (notified_for IS NULL OR notified_for != due_at)
+       ORDER BY due_at LIMIT ?`,
     )
-    .bind(now)
+    .bind(now, CRON_BATCH)
     .all();
   for (const t of due) {
     await pushToUser(

@@ -29,7 +29,9 @@ function formatDue(ms) {
   if (days === 0) return `Hôm nay ${time}`;
   if (days === 1) return `Ngày mai ${time}`;
   if (days === -1) return `Hôm qua ${time}`;
-  return `${d.toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit' })} ${time}`;
+  const opts = { weekday: 'short', day: '2-digit', month: '2-digit' };
+  if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
+  return `${d.toLocaleDateString('vi-VN', opts)} ${time}`;
 }
 
 export function App() {
@@ -39,7 +41,11 @@ export function App() {
   useEffect(() => {
     if (!getToken()) return;
     api('/me')
-      .then((r) => setUser(r.user))
+      .then((r) => {
+        setUser(r.user);
+        // Reminders are written in the user's timezone; follow the device if it moved.
+        if (r.user.tzOffset !== tzOffset()) api('/me', { method: 'PUT', body: { tzOffset: tzOffset() } }).catch(() => {});
+      })
       .catch((e) => e.status === 401 && setToken(null))
       .finally(() => setChecking(false));
   }, []);
@@ -68,7 +74,10 @@ function AuthScreen({ onAuth }) {
     setBusy(true);
     setError('');
     try {
-      const r = await api(mode === 'login' ? '/login' : '/register', { method: 'POST', body: { username, password } });
+      const r = await api(mode === 'login' ? '/login' : '/register', {
+        method: 'POST',
+        body: { username, password, tzOffset: tzOffset() },
+      });
       setToken(r.token);
       onAuth(r.user);
     } catch (err) {
@@ -117,6 +126,14 @@ function TodoScreen({ user, onLogout }) {
   const [editing, setEditing] = useState(null); // null | {} (new) | task
   const [error, setError] = useState('');
   const [quick, setQuick] = useState('');
+  const [pending, setPending] = useState(() => new Set()); // task ids with a request in flight
+  const [now, setNow] = useState(Date.now());
+
+  // Re-render every minute so "quá hạn" / "sắp đến hạn" stay current while the app is open.
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   const load = () =>
     api('/tasks')
@@ -143,15 +160,30 @@ function TodoScreen({ user, onLogout }) {
 
   const upsert = (t) => setTasks((list) => [...list.filter((x) => x.id !== t.id), t]);
 
+  // Blocks double taps: a second toggle on a recurring task would skip a whole period.
+  const withPending = async (id, fn) => {
+    if (pending.has(id)) return;
+    setPending((s) => new Set(s).add(id));
+    try {
+      await run(fn);
+    } finally {
+      setPending((s) => {
+        const next = new Set(s);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
   const toggle = (t) =>
-    run(async () => {
-      const r = await api(`/tasks/${t.id}/toggle`, { method: 'POST', body: { tzOffset: tzOffset() } });
+    withPending(t.id, async () => {
+      const r = await api(`/tasks/${t.id}/toggle`, { method: 'POST' });
       upsert(r.task);
     });
 
   const remove = (t) =>
-    run(async () => {
-      if (!confirm(`Xoá "${t.title}"?`)) return;
+    confirm(`Xoá "${t.title}"?`) &&
+    withPending(t.id, async () => {
       await api(`/tasks/${t.id}`, { method: 'DELETE' });
       setTasks((list) => list.filter((x) => x.id !== t.id));
     });
@@ -162,6 +194,7 @@ function TodoScreen({ user, onLogout }) {
         ? await api(`/tasks/${editing.id}`, { method: 'PUT', body: data })
         : await api('/tasks', { method: 'POST', body: data });
       upsert(r.task);
+      if (!editing.id) setQuick('');
       setEditing(null);
     });
 
@@ -176,7 +209,6 @@ function TodoScreen({ user, onLogout }) {
     });
   };
 
-  const now = Date.now();
   const sorted = [...tasks].sort((a, b) => {
     if (tab === 'done') return (b.doneAt ?? 0) - (a.doneAt ?? 0);
     return (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || b.id - a.id;
@@ -220,7 +252,15 @@ function TodoScreen({ user, onLogout }) {
       ) : (
         <ul class="list">
           {shown.map((t) => (
-            <TaskItem key={t.id} task={t} now={now} onToggle={toggle} onEdit={setEditing} onDelete={remove} />
+            <TaskItem
+              key={t.id}
+              task={t}
+              now={now}
+              busy={pending.has(t.id)}
+              onToggle={toggle}
+              onEdit={setEditing}
+              onDelete={remove}
+            />
           ))}
         </ul>
       )}
@@ -232,21 +272,28 @@ function TodoScreen({ user, onLogout }) {
   );
 }
 
-function TaskItem({ task: t, now, onToggle, onEdit, onDelete }) {
+function TaskItem({ task: t, now, busy, onToggle, onEdit, onDelete }) {
   const overdue = !t.done && t.dueAt != null && t.dueAt < now;
   const soon = !t.done && !overdue && t.dueAt != null && t.dueAt - now < 24 * 3600e3;
   const recurring = !!t.repeatUnit;
   return (
-    <li class={`task ${t.done ? 'done' : ''}`}>
+    <li class={`task ${t.done ? 'done' : ''} ${busy ? 'busy' : ''}`}>
       <button
         class={`check ${recurring ? 'recurring' : ''}`}
         onClick={() => onToggle(t)}
+        disabled={busy}
         aria-label={t.done ? 'Bỏ đánh dấu xong' : 'Đánh dấu xong'}
         title={recurring && !t.done ? 'Xong lần này, chuyển sang kỳ sau' : ''}
       >
         {t.done ? '✓' : ''}
       </button>
-      <div class="body" onClick={() => onEdit(t)}>
+      <div
+        class="body"
+        role="button"
+        tabIndex={0}
+        onClick={() => onEdit(t)}
+        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onEdit(t))}
+      >
         <div class="title">{t.title}</div>
         {t.notes && <div class="notes">{t.notes}</div>}
         <div class="meta">
@@ -264,7 +311,7 @@ function TaskItem({ task: t, now, onToggle, onEdit, onDelete }) {
           {t.remindBefore != null && !t.done && <span class="chip">🔔</span>}
         </div>
       </div>
-      <button class="ghost del" onClick={() => onDelete(t)} aria-label="Xoá">🗑</button>
+      <button class="ghost del" onClick={() => onDelete(t)} disabled={busy} aria-label="Xoá">🗑</button>
     </li>
   );
 }

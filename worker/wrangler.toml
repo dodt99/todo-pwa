@@ -12,12 +12,22 @@ database_name = "todo-pwa"
 database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
+# Chống dò mật khẩu: tối đa 10 lần đăng nhập/đăng ký mỗi phút cho mỗi IP và mỗi username.
+# namespace_id là số tuỳ chọn, duy nhất trong tài khoản Cloudflare của bạn.
+[[ratelimits]]
+name = "AUTH_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
 [vars]
 # Origin của Cloudflare Pages, cách nhau bằng dấu phẩy. "*" cho phép mọi origin.
 ALLOWED_ORIGINS = "*"
 ALLOW_REGISTRATION = "true"
-# Múi giờ dùng để hiển thị giờ trong thông báo (phút, Việt Nam = +420).
+# Múi giờ mặc định (phút so với UTC, Việt Nam = +420). Mỗi user dùng múi giờ của thiết bị khi đăng nhập.
 TZ_OFFSET_MINUTES = "420"
+# Số vòng băm PBKDF2 (10000–100000). 100000 tốn ~14ms CPU, vượt mức 10ms của gói Workers Free;
+# nếu đăng nhập hay gặp lỗi 1102 thì hạ xuống, vd "50000". Mật khẩu cũ tự băm lại khi đăng nhập.
+PBKDF2_ITERATIONS = "100000"
 VAPID_SUBJECT = "mailto:admin@example.com"
 VAPID_PUBLIC_KEY = "REPLACE_WITH_VAPID_PUBLIC_KEY"
 # VAPID_PRIVATE_KEY là secret: npx wrangler secret put VAPID_PRIVATE_KEY

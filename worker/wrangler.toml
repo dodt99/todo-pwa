@@ -1,0 +1,23 @@
+name = "todo-pwa-api"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Chạy mỗi 5 phút: gửi nhắc "sắp hết hạn" và thông báo việc định kỳ đến hạn.
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "todo-pwa"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+# Origin của Cloudflare Pages, cách nhau bằng dấu phẩy. "*" cho phép mọi origin.
+ALLOWED_ORIGINS = "*"
+ALLOW_REGISTRATION = "true"
+# Múi giờ dùng để hiển thị giờ trong thông báo (phút, Việt Nam = +420).
+TZ_OFFSET_MINUTES = "420"
+VAPID_SUBJECT = "mailto:admin@example.com"
+VAPID_PUBLIC_KEY = "REPLACE_WITH_VAPID_PUBLIC_KEY"
+# VAPID_PRIVATE_KEY là secret: npx wrangler secret put VAPID_PRIVATE_KEY

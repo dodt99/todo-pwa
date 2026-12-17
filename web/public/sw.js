@@ -1,5 +1,6 @@
 // Service worker: offline app shell + Web Push.
-const CACHE = 'todo-v2';
+const CACHE = 'todo-v3';
+const API = new URL(location.href).searchParams.get('api') || location.origin;
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -62,25 +63,55 @@ self.addEventListener('push', (e) => {
   } catch {
     data = { title: 'Todo', body: e.data && e.data.text() };
   }
-  e.waitUntil(
-    self.registration.showNotification(data.title || 'Todo', {
-      body: data.body || '',
-      tag: data.tag,
-      renotify: !!data.tag,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      data: { url: data.url || '/' },
-    }),
-  );
+  const options = {
+    body: data.body || '',
+    tag: data.tag,
+    renotify: !!data.tag,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    data: { url: data.url || '/', token: data.token },
+  };
+  // Buttons on the notification (Android/desktop; iOS ignores them).
+  if (data.token) {
+    options.actions = [
+      { action: 'done', title: data.recurring ? '✓ Xong lần này' : '✓ Xong' },
+      { action: 'snooze', title: '⏰ 10 phút nữa' },
+    ];
+  }
+  e.waitUntil(self.registration.showNotification(data.title || 'Todo', options));
 });
+
+async function runAction(action, token) {
+  try {
+    const res = await fetch(`${API}/api/notify-action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, token }),
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    // Refresh open app windows.
+    const list = await self.clients.matchAll({ type: 'window' });
+    for (const c of list) c.postMessage({ type: 'tasks-changed' });
+  } catch {
+    await self.registration.showNotification('Todo', {
+      body: 'Không thực hiện được, hãy mở app để thử lại.',
+      icon: '/icons/icon-192.png',
+      tag: 'action-error',
+    });
+  }
+}
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const target = (e.notification.data && e.notification.data.url) || '/';
+  const { url = '/', token } = e.notification.data || {};
+  if ((e.action === 'done' || e.action === 'snooze') && token) {
+    e.waitUntil(runAction(e.action, token));
+    return;
+  }
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const c of list) if ('focus' in c) return c.focus();
-      return self.clients.openWindow(target);
+      return self.clients.openWindow(url);
     }),
   );
 });

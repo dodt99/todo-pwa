@@ -7,38 +7,57 @@
 
 ## Tính năng
 
-- Đăng ký / đăng nhập bằng username + mật khẩu (mật khẩu băm PBKDF2-SHA256, phiên đăng nhập 30 ngày, tối đa 10 lần thử mỗi phút)
-- Thêm, sửa, xoá việc; đánh dấu xong / bỏ đánh dấu
-- Hạn chót, ghi chú; việc quá hạn hiện màu đỏ, sắp đến hạn (< 24h) màu vàng
-- Việc định kỳ: lặp theo ngày / tuần / tháng, mỗi N kỳ. Đánh xong thì hạn tự chuyển sang kỳ kế tiếp
-  (lặp theo tháng giữ đúng ngày gốc: 31/01 → 28/02 → 31/03)
-- Thông báo đẩy:
-  - **Sắp hết hạn**: mỗi việc chọn nhắc trước 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày
-  - **Việc định kỳ đến hạn**: báo khi tới lúc làm
-- Chạy offline phần giao diện (service worker), hỗ trợ dark mode
+**Công việc**
+- Thêm, sửa, xoá, đánh dấu xong. Xoá hoặc đánh xong nhầm thì bấm **Hoàn tác** trong vài giây
+- Hạn chót, ghi chú, **mức ưu tiên** (bình thường / quan trọng / khẩn cấp), **nhãn** (#nhà, #công việc…)
+- **Tìm kiếm** không cần gõ dấu ("dong tien" tìm ra "Đóng tiền"), lọc theo nhãn, sắp xếp theo hạn hoặc ưu tiên
+- Việc quá hạn màu đỏ, sắp đến hạn (< 24h) màu vàng
 
-Cron chạy mỗi 5 phút, nên thông báo có thể trễ tối đa ~5 phút.
+**Việc định kỳ**
+- Lặp theo ngày / tuần / tháng, mỗi N kỳ, hoặc **theo thứ trong tuần** (vd T2, T4, T6)
+- Đánh xong thì hạn tự chuyển sang kỳ kế tiếp; lặp theo tháng giữ đúng ngày gốc (31/01 → 28/02 → 31/03)
+- **Lịch sử** các lần đã làm và **chuỗi** 🔥 số kỳ liên tiếp không bỏ lỡ; tab "Đã xong" có các lần làm gần đây
+
+**Thông báo đẩy** (cron mỗi 5 phút, nên có thể trễ tối đa ~5 phút)
+- **Sắp hết hạn**: mỗi việc chọn nhắc đúng giờ / 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày trước
+- **Đến hạn**: việc định kỳ luôn báo; việc thường báo nếu có bật nhắc
+- Nút **✓ Xong** và **⏰ 10 phút nữa** ngay trên thông báo (Android, máy tính; iPhone chưa hỗ trợ nút)
+
+**Tài khoản**
+- Đăng ký / đăng nhập bằng username + mật khẩu (PBKDF2-SHA256, tối đa 10 lần thử mỗi phút)
+- Đổi mật khẩu (các máy khác bị đăng xuất), đăng xuất mọi thiết bị, xoá tài khoản
+- Múi giờ theo thiết bị của từng người
+
+**Offline**
+- Mở app và xem việc khi không có mạng; thêm/sửa/xoá/đánh xong vẫn được, tự đồng bộ khi có mạng lại
+- Dark mode, cài lên màn hình chính như app
 
 ## Cấu trúc
 
 ```
+shared/
+  recurrence.js       quy tắc lặp + tính chuỗi, dùng chung cho worker và web
 worker/
-  src/index.js        API + cron (scheduled)
-  src/auth.js         băm mật khẩu, session token
+  src/index.js        router + cron (scheduled)
+  src/account.js      đăng ký, đăng nhập, đổi mật khẩu, xoá tài khoản
+  src/tasks.js        công việc, hoàn thành, hoàn tác, lịch sử
+  src/push-routes.js  đăng ký push, nút trên thông báo
+  src/cron.js         gửi nhắc việc
   src/webpush.js      Web Push thuần WebCrypto (VAPID + aes128gcm)
-  src/recurrence.js   tính hạn kế tiếp cho việc định kỳ
+  src/actions.js      token ký HMAC cho nút trên thông báo
+  src/auth.js         băm mật khẩu, session
   migrations/         schema D1
   scripts/vapid.mjs   tạo cặp khoá VAPID
 web/
-  src/App.jsx         giao diện
-  public/sw.js        service worker (cache + nhận push)
-  public/manifest.webmanifest
+  src/store.js        dữ liệu + hàng đợi offline
+  src/TodoScreen.jsx  màn hình chính; TaskForm, TaskItem, Settings…
+  public/sw.js        service worker (cache, push, nút thông báo)
 ```
 
 ## Tự deploy bằng GitHub Actions
 
 Mỗi lần push lên `main` (hoặc bấm *Run workflow* trong tab Actions), workflow `.github/workflows/deploy.yml` sẽ:
-chạy test → áp migration D1 → deploy Worker → build giao diện với URL của Worker → deploy lên Pages.
+chạy test → tạo Pages project (lần đầu) → áp migration D1 → deploy Worker (chỉ cho phép domain Pages gọi API) → build giao diện với URL của Worker → deploy lên Pages.
 
 Thiết lập một lần:
 
@@ -63,7 +82,7 @@ Thiết lập một lần:
    | Variable | `D1_DATABASE_ID` | `database_id` ở bước 2 |
    | Variable | `VAPID_PUBLIC_KEY` | khoá công khai ở bước 3 |
    | Variable | `VAPID_SUBJECT` | `mailto:email-cua-ban@...` |
-   | Variable *(tuỳ chọn)* | `ALLOWED_ORIGINS` | vd `https://todo-pwa.pages.dev` |
+   | Variable *(tuỳ chọn)* | `ALLOWED_ORIGINS` | mặc định tự lấy domain Pages (vd `https://todo-pwa.pages.dev`); chỉ đặt khi dùng domain riêng |
    | Variable *(tuỳ chọn)* | `ALLOW_REGISTRATION` | `false` để tắt đăng ký |
    | Variable *(tuỳ chọn)* | `PBKDF2_ITERATIONS` | số vòng băm mật khẩu, mặc định `100000`; hạ xuống (vd `50000`) nếu dùng gói Workers Free mà đăng nhập hay lỗi 1102 |
    | Variable *(tuỳ chọn)* | `PAGES_PROJECT` | tên project Pages, mặc định `todo-pwa` |

@@ -65,7 +65,8 @@ export async function getUser(request, db) {
   if (!token) return null;
   return db
     .prepare(
-      `SELECT u.id, u.username, u.tz_offset FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.username, u.tz_offset, u.salt, u.pw_hash, s.token_hash AS session_hash
+       FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
     .bind(await sha256(token), Date.now())

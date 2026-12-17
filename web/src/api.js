@@ -1,4 +1,4 @@
-const BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+export const BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const TOKEN_KEY = 'todo.token';
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY);

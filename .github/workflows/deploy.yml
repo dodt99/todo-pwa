@@ -65,13 +65,38 @@ jobs:
             exit 1
           fi
 
+      # The Pages project is created here (not in the web job) so the API can be locked to its
+      # domain. Cloudflare may add a suffix when the name is taken, so read the real subdomain.
+      - name: Ensure Pages project and read its domain
+        id: pages
+        env:
+          PAGES_PROJECT: ${{ vars.PAGES_PROJECT || 'todo-pwa' }}
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          res=$(curl -sS -H "$auth" "$api/$PAGES_PROJECT")
+          if [ "$(echo "$res" | jq -r .success)" != "true" ]; then
+            echo "Creating Pages project $PAGES_PROJECT"
+            res=$(curl -sS -X POST -H "$auth" -H 'Content-Type: application/json' \
+              -d "{\"name\":\"$PAGES_PROJECT\",\"production_branch\":\"main\"}" "$api")
+            if [ "$(echo "$res" | jq -r .success)" != "true" ]; then
+              echo "$res" | jq -c .errors
+              echo "::error::Không tạo được Pages project $PAGES_PROJECT (token cần quyền Cloudflare Pages: Edit)"
+              exit 1
+            fi
+          fi
+          sub=$(echo "$res" | jq -r .result.subdomain)
+          echo "Pages domain: https://$sub"
+          echo "origin=https://$sub" >> "$GITHUB_OUTPUT"
+
       - name: Fill wrangler.toml from repository variables
         working-directory: worker
         env:
           D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
           VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
           VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT }}
-          ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
+          # Only the Pages site may call the API, unless the variable says otherwise.
+          ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS || steps.pages.outputs.origin }}
           ALLOW_REGISTRATION: ${{ vars.ALLOW_REGISTRATION }}
           PBKDF2_ITERATIONS: ${{ vars.PBKDF2_ITERATIONS }}
         run: |
@@ -137,12 +162,6 @@ jobs:
           echo "API: $VITE_API_URL"
           npm ci
           npm run build
-
-      - name: Create Pages project (first run only)
-        working-directory: web
-        run: |
-          npx --yes wrangler@4 pages project list | grep -qw "$PAGES_PROJECT" \
-            || npx --yes wrangler@4 pages project create "$PAGES_PROJECT" --production-branch main
 
       - name: Deploy to Pages
         working-directory: web

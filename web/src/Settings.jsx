@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { api } from './api.js';
-import { disablePush } from './push.js';
+import { disablePush, syncPush } from './push.js';
 import { PushToggle } from './PushToggle.jsx';
 
 function offsetLabel(min) {
@@ -39,10 +39,11 @@ export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
     if (next !== confirmNext) return setError('Mật khẩu nhập lại không khớp');
     run(async () => {
       await api('/me/password', { method: 'PUT', body: { current, next } });
+      syncPush(user.id).catch(() => {}); // the server dropped every device's subscription, this one's too
       setCurrent('');
       setNext('');
       setConfirmNext('');
-      setMsg('Đã đổi mật khẩu. Các thiết bị khác đã bị đăng xuất.');
+      setMsg('Đã đổi mật khẩu. Các thiết bị khác đã bị đăng xuất và tắt thông báo.');
     });
   };
 
@@ -88,7 +89,7 @@ export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
 
         <section>
           <h3>Thông báo</h3>
-          <PushToggle withLabel onError={setError} />
+          <PushToggle withLabel userId={user.id} onError={setError} />
         </section>
 
         <section>

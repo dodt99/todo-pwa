@@ -8,6 +8,9 @@ const CRON_BATCH = 20;
 const PURGE_AFTER = 7 * 24 * 3600 * 1000;
 // "Đến hạn" is not sent for deadlines older than this (e.g. a task created already late).
 const DUE_GRACE = 24 * 3600 * 1000;
+// When the push service is down, keep trying this long after the planned time, then give up so
+// undeliverable reminders do not fill every batch.
+const RETRY_FOR = 30 * 60 * 1000;
 
 function fmtTime(ms, tz) {
   const d = new Date(ms + tz * 60000);
@@ -15,14 +18,16 @@ function fmtTime(ms, tz) {
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())} ${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}`;
 }
 
-async function notify(env, t, title, body) {
+/** Returns true when this reminder is finished with, false when the next run should try again. */
+async function notify(env, t, title, body, plannedAt, now) {
   const token = await signAction(env, t.id, t.user_id);
-  await pushToUser(
+  const { sent, retryable } = await pushToUser(
     env.DB,
     t.user_id,
     { title, body, tag: `task-${t.id}`, url: '/', taskId: t.id, token, recurring: !!t.repeat_unit },
     env,
   );
+  return sent > 0 || retryable === 0 || now - plannedAt >= RETRY_FOR;
 }
 
 /** Cron: "due soon" reminders, "due now" pings, snoozed reminders, and cleanup. */
@@ -42,7 +47,8 @@ export async function runReminders(env, now = Date.now()) {
     .bind(now, now, CRON_BATCH)
     .all();
   for (const t of soon) {
-    await notify(env, t, '⏰ Sắp hết hạn', `${t.title} — hạn ${fmtTime(t.due_at, t.tz_offset ?? fallbackTz)}`);
+    const body = `${t.title} — hạn ${fmtTime(t.due_at, t.tz_offset ?? fallbackTz)}`;
+    if (!(await notify(env, t, '⏰ Sắp hết hạn', body, t.due_at - t.remind_before * 60000, now))) continue;
     await db.prepare('UPDATE tasks SET reminded_for = ? WHERE id = ?').bind(t.due_at, t.id).run();
     count++;
   }
@@ -59,7 +65,8 @@ export async function runReminders(env, now = Date.now()) {
     .bind(now, now - DUE_GRACE, CRON_BATCH)
     .all();
   for (const t of due) {
-    await notify(env, t, t.repeat_unit ? '🔁 Đến lúc làm việc định kỳ' : '📌 Đến hạn', t.title);
+    const title = t.repeat_unit ? '🔁 Đến lúc làm việc định kỳ' : '📌 Đến hạn';
+    if (!(await notify(env, t, title, t.title, t.due_at, now))) continue;
     await db.prepare('UPDATE tasks SET notified_for = ? WHERE id = ?').bind(t.due_at, t.id).run();
     count++;
   }
@@ -72,7 +79,7 @@ export async function runReminders(env, now = Date.now()) {
     .bind(now, CRON_BATCH)
     .all();
   for (const t of snoozed) {
-    await notify(env, t, '⏰ Nhắc lại', t.title);
+    if (!(await notify(env, t, '⏰ Nhắc lại', t.title, t.snoozed_until, now))) continue;
     await db.prepare('UPDATE tasks SET snoozed_until = NULL WHERE id = ?').bind(t.id).run();
     count++;
   }

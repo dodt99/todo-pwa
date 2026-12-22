@@ -21,11 +21,12 @@
 **Thông báo đẩy** (cron mỗi 5 phút, nên có thể trễ tối đa ~5 phút)
 - **Sắp hết hạn**: mỗi việc chọn nhắc đúng giờ / 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày trước
 - **Đến hạn**: việc định kỳ luôn báo; việc thường báo nếu có bật nhắc
+- Dịch vụ push lỗi tạm thời thì tự gửi lại, tối đa 30 phút
 - Nút **✓ Xong** và **⏰ 10 phút nữa** ngay trên thông báo (Android, máy tính; iPhone chưa hỗ trợ nút)
 
 **Tài khoản**
 - Đăng ký / đăng nhập bằng username + mật khẩu (PBKDF2-SHA256, tối đa 10 lần thử mỗi phút)
-- Đổi mật khẩu (các máy khác bị đăng xuất), đăng xuất mọi thiết bị, xoá tài khoản
+- Đổi mật khẩu (các máy khác bị đăng xuất và ngừng nhận thông báo), đăng xuất mọi thiết bị, xoá tài khoản
 - Múi giờ theo thiết bị của từng người
 
 **Offline**
@@ -41,7 +42,7 @@ worker/
   src/index.js        router + cron (scheduled)
   src/account.js      đăng ký, đăng nhập, đổi mật khẩu, xoá tài khoản
   src/tasks.js        công việc, hoàn thành, hoàn tác, lịch sử
-  src/push-routes.js  đăng ký push, nút trên thông báo
+  src/push-routes.js  đăng ký / gia hạn push, nút trên thông báo
   src/cron.js         gửi nhắc việc
   src/webpush.js      Web Push thuần WebCrypto (VAPID + aes128gcm)
   src/actions.js      token ký HMAC cho nút trên thông báo
@@ -50,6 +51,7 @@ worker/
   scripts/vapid.mjs   tạo cặp khoá VAPID
 web/
   src/store.js        dữ liệu + hàng đợi offline
+  src/push.js         bật/tắt thông báo, giữ đăng ký push khớp với server
   src/TodoScreen.jsx  màn hình chính; TaskForm, TaskItem, Settings…
   public/sw.js        service worker (cache, push, nút thông báo)
 ```

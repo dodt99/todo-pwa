@@ -2,7 +2,7 @@ import { getUser } from './auth.js';
 import { HttpError, json, corsHeaders } from './http.js';
 import { publicAccountRoutes, accountRoutes } from './account.js';
 import { taskRoutes } from './tasks.js';
-import { pushRoutes, notifyActionRoute } from './push-routes.js';
+import { pushRoutes, pushRenewRoute, notifyActionRoute } from './push-routes.js';
 import { runReminders } from './cron.js';
 
 export { runReminders };
@@ -14,8 +14,10 @@ async function handle(request, env) {
 
   if (path === '/api/push/key' && method === 'GET') return json({ publicKey: env.VAPID_PUBLIC_KEY || null });
 
-  const pub = (await publicAccountRoutes(request, env, path, method)) || (await notifyActionRoute(request, env, path, method));
-  if (pub) return pub;
+  for (const routes of [publicAccountRoutes, notifyActionRoute, pushRenewRoute]) {
+    const res = await routes(request, env, path, method);
+    if (res) return res;
+  }
 
   const user = await getUser(request, env.DB);
   if (!user) throw new HttpError(401, 'Chưa đăng nhập');

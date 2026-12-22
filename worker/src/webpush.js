@@ -56,32 +56,45 @@ export async function encryptPayload(payload, p256dh, authSecret) {
   return concat(header, ciphertext);
 }
 
+// A push service that never answers must not hold up everyone else's reminders.
+const SEND_TIMEOUT = 5_000;
+
 /**
- * Sends one push message. Returns the HTTP status from the push service.
- * 404/410 mean the subscription is gone and should be deleted.
+ * Sends one push message. Returns the HTTP status from the push service, or 0 when it could
+ * not be reached. 404/410 mean the subscription is gone and should be deleted.
  */
 export async function sendPush(sub, data, env) {
   const body = await encryptPayload(JSON.stringify(data), sub.p256dh, sub.auth);
   const audience = new URL(sub.endpoint).origin;
   const jwt = await vapidJwt(audience, env.VAPID_SUBJECT, env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
-  const res = await fetch(sub.endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
-      'Content-Encoding': 'aes128gcm',
-      'Content-Type': 'application/octet-stream',
-      TTL: '86400',
-      Urgency: 'high',
-    },
-    body,
-  });
-  return res.status;
+  try {
+    const res = await fetch(sub.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
+        'Content-Encoding': 'aes128gcm',
+        'Content-Type': 'application/octet-stream',
+        TTL: '86400',
+        Urgency: 'high',
+      },
+      body,
+      signal: AbortSignal.timeout(SEND_TIMEOUT),
+    });
+    return res.status;
+  } catch (e) {
+    console.warn('push service unreachable', new URL(sub.endpoint).host, e);
+    return 0;
+  }
 }
 
-/** Push to every device of a user; prunes expired subscriptions. Returns number delivered. */
+/**
+ * Push to every device of a user; prunes expired subscriptions. Returns how many devices got it
+ * (`sent`) and how many failed in a way that may work later (`retryable`).
+ */
 export async function pushToUser(db, userId, data, env) {
   const { results } = await db.prepare('SELECT * FROM push_subs WHERE user_id = ?').bind(userId).all();
   let sent = 0;
+  let retryable = 0;
   for (const sub of results) {
     try {
       const status = await sendPush(sub, data, env);
@@ -90,11 +103,13 @@ export async function pushToUser(db, userId, data, env) {
       } else if (status >= 200 && status < 300) {
         sent++;
       } else {
-        console.warn('push failed', status, sub.endpoint);
+        if (status === 0 || status === 429 || status >= 500) retryable++;
+        // The full endpoint is a secret: whoever has it can target this device.
+        console.warn('push failed', status, new URL(sub.endpoint).host, 'sub', sub.id);
       }
     } catch (e) {
       console.warn('push error', e);
     }
   }
-  return sent;
+  return { sent, retryable };
 }

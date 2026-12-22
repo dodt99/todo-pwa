@@ -141,7 +141,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
           </p>
         </div>
         <div class="row">
-          <PushToggle onError={setError} />
+          <PushToggle userId={user.id} onError={setError} />
           <button class="ghost icon" onClick={() => setSettingsOpen(true)} aria-label="Tài khoản" title="Tài khoản">
             ⚙︎
           </button>

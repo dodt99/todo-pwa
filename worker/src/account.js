@@ -90,10 +90,12 @@ export async function accountRoutes(request, env, user, path, method) {
     const next = String(b.next ?? '');
     if (next.length < MIN_PASSWORD) throw new HttpError(400, 'Mật khẩu mới tối thiểu 6 ký tự');
     const { hash, salt } = await hashPassword(next, iterationsFrom(env));
-    // Sign out every other device; this one stays signed in.
+    // Sign out every other device; this one stays signed in. Signed-out devices must stop getting
+    // reminders too, so all subscriptions go and this device registers its own again.
     await db.batch([
       db.prepare('UPDATE users SET pw_hash = ?, salt = ? WHERE id = ?').bind(hash, salt, user.id),
       db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').bind(user.id, user.session_hash),
+      db.prepare('DELETE FROM push_subs WHERE user_id = ?').bind(user.id),
     ]);
     return json({ ok: true });
   }

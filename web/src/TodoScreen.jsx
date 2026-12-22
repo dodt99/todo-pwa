@@ -1,26 +1,36 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from './api.js';
 import { useTaskStore } from './store.js';
 import { fold, formatDate, groupTasks } from './format.js';
 import { wait } from './motion.js';
-import { Close, Search, Sort, Spinner, Tick } from './icons.jsx';
+import { Back, Close, Search, Sort, Spinner, Tick } from './icons.jsx';
 import { MotionList } from './MotionList.jsx';
 import { Composer } from './Composer.jsx';
 import { TaskItem } from './TaskItem.jsx';
 import { TaskForm } from './TaskForm.jsx';
 import { Settings } from './Settings.jsx';
-import { Reveal, Segmented } from './ui.jsx';
+import { Reveal } from './ui.jsx';
 
 const UNDO_MS = 6000;
 const TOAST_OUT_MS = 250; // as long as .toast.leaving in style.css
 const TICK_MS = 600; // a ticked task stays put this long, so the tick is seen before the row moves
+
+/** Every tag on these tasks once, whatever its capitals, in alphabetical order. */
+function tagsOf(tasks) {
+  const seen = new Map();
+  for (const t of tasks) for (const tag of t.tags || []) seen.set(tag.toLowerCase(), seen.get(tag.toLowerCase()) || tag);
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, 'vi'));
+}
+
+/** 'open' is the main list. 'done' is opened from the account menu, with its own history entry so "back" leaves it. */
+const viewInHistory = () => (history.state?.view === 'done' ? 'done' : 'open');
 
 export function TodoScreen({ user, onLogout, onSignedOut }) {
   const [error, setError] = useState('');
   const store = useTaskStore({ onUnauthorized: onSignedOut, onError: setError });
   const { tasks, loading, offline, queued } = store;
 
-  const [tab, setTab] = useState('open');
+  const [view, setView] = useState(viewInHistory);
   const [editing, setEditing] = useState(null); // null | {} (new) | task
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -37,6 +47,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
   const toastTimer = useRef();
   const searchBox = useRef();
   const clearComposer = useRef();
+  const openScroll = useRef(0); // where the main list was when the done list was opened
 
   // Re-render every minute so "quá hạn" / "sắp đến hạn" stay current while the app is open.
   useEffect(() => {
@@ -53,13 +64,30 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Recent recurring completions for the "Đã xong" tab.
+  const switchView = (next) => {
+    setTagFilter(null); // each list has its own tags
+    setView(next);
+  };
   useEffect(() => {
-    if (tab !== 'done') return;
+    const onPop = () => switchView(viewInHistory());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  useLayoutEffect(() => window.scrollTo(0, view === 'done' ? 0 : openScroll.current), [view]);
+
+  const showDone = () => {
+    openScroll.current = window.scrollY;
+    history.pushState({ view: 'done' }, '');
+    switchView('done');
+  };
+
+  // Recent recurring completions, listed under the done tasks.
+  useEffect(() => {
+    if (view !== 'done') return;
     api('/completions')
       .then((r) => setCompletions(r.completions))
       .catch(() => setCompletions(null));
-  }, [tab, tasks]);
+  }, [view, tasks]);
 
   const hideToast = () => {
     clearTimeout(toastTimer.current);
@@ -102,7 +130,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
         }),
       );
       if (r.unchanged) return showToast(elsewhere);
-      const text = t.done ? 'Đã chuyển về Đang làm' : recurring ? 'Đã xong lần này, chuyển sang kỳ sau' : 'Đã xong';
+      const text = t.done ? 'Đã chuyển về Todos' : recurring ? 'Đã xong lần này, chuyển sang kỳ sau' : 'Đã xong';
       showToast(text, async () => {
         const u = await store.undoToggle(t, recurring, r.opId);
         if (u.unchanged) showToast(elsewhere);
@@ -162,34 +190,34 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
     [],
   );
 
-  const allTags = useMemo(() => {
-    const seen = new Map();
-    for (const t of tasks) for (const tag of t.tags || []) seen.set(tag.toLowerCase(), seen.get(tag.toLowerCase()) || tag);
-    return [...seen.values()].sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [tasks]);
+  const allTags = useMemo(() => tagsOf(tasks), [tasks]);
 
-  // Null again when the last task with this tag is gone, or there would be no way to clear the filter.
-  const activeTag = allTags.find((t) => t.toLowerCase() === tagFilter?.toLowerCase()) ?? null;
+  const inView = tasks
+    .map((t) => ticked.get(t.id) ?? t)
+    .filter((t) => !removed.has(t.id) && t.done === (view === 'done'));
+  const viewTags = tagsOf(inView);
+  // Null again when the last task here with this tag is gone, or there would be no way to clear the filter.
+  const activeTag = viewTags.find((t) => t.toLowerCase() === tagFilter?.toLowerCase()) ?? null;
   const q = fold(search.trim());
   const matches = (t) =>
     (!activeTag || (t.tags || []).some((x) => x.toLowerCase() === activeTag.toLowerCase())) &&
     (!q || fold(`${t.title} ${t.notes} ${(t.tags || []).join(' ')}`).includes(q));
 
   const byDue = (a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity);
-  const shown = tasks
-    .map((t) => ticked.get(t.id) ?? t)
-    .filter((t) => !removed.has(t.id) && (tab === 'done' ? t.done : !t.done) && matches(t))
+  const shown = inView
+    .filter(matches)
     .sort((a, b) => {
-      if (tab === 'done') return (b.doneAt ?? 0) - (a.doneAt ?? 0);
+      if (view === 'done') return (b.doneAt ?? 0) - (a.doneAt ?? 0);
       if (sortBy === 'priority') return (b.priority || 0) - (a.priority || 0) || byDue(a, b);
       return byDue(a, b) || (b.priority || 0) - (a.priority || 0);
     });
   const recentRecurring = (completions || []).filter((c) => !q || fold(c.title).includes(q));
 
-  const openCount = tasks.filter((t) => !t.done).length;
+  const doneCount = tasks.filter((t) => t.done).length;
+  const openCount = tasks.length - doneCount;
   const overdueCount = tasks.filter((t) => !t.done && t.dueAt != null && t.dueAt < now).length;
 
-  const groups = tab === 'open' ? groupTasks(shown, sortBy, now) : [{ key: 'done', tasks: shown }];
+  const groups = view === 'open' ? groupTasks(shown, sortBy, now) : [{ key: 'done', tasks: shown }];
   const plain = groups.length === 1 && (groups[0].key === 'none' || groups[0].key === 'done'); // needs no heading
 
   const toggleSearch = () => {
@@ -205,19 +233,28 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
     setSearchOpen(!searchOpen);
   };
 
+  const heading = view === 'done' ? 'Việc đã xong' : 'Todos';
+
   return (
     <div class="app">
       <header class={`nav ${scrolled ? 'scrolled' : ''}`}>
+        {view === 'done' && (
+          <button class="icon-btn back" onClick={() => history.back()} aria-label="Quay lại" title="Quay lại">
+            <Back size={24} />
+          </button>
+        )}
         <span class="nav-title" aria-hidden="true">
-          Việc cần làm
+          {heading}
         </span>
-        <label class="icon-btn" title="Sắp xếp" inert={tab !== 'open'}>
-          <Sort />
-          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sắp xếp">
-            <option value="due">Theo hạn</option>
-            <option value="priority">Theo ưu tiên</option>
-          </select>
-        </label>
+        {view === 'open' && (
+          <label class="icon-btn" title="Sắp xếp">
+            <Sort />
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sắp xếp">
+              <option value="due">Theo hạn</option>
+              <option value="priority">Theo ưu tiên</option>
+            </select>
+          </label>
+        )}
         <button
           class={`icon-btn ${searchOpen ? 'on' : ''}`}
           onClick={toggleSearch}
@@ -227,16 +264,18 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
         >
           <Search />
         </button>
-        <button class="icon-btn" onClick={() => setSettingsOpen(true)} aria-label="Tài khoản" title="Tài khoản">
-          <span class="avatar">{user.username[0]}</span>
-        </button>
+        {view === 'open' && (
+          <button class="icon-btn" onClick={() => setSettingsOpen(true)} aria-label="Tài khoản" title="Tài khoản">
+            <span class="avatar">{user.username[0]}</span>
+          </button>
+        )}
       </header>
 
-      <div class="hero">
-        <h1>Việc cần làm</h1>
+      <div class={`hero ${view === 'done' ? 'below' : ''}`}>
+        <h1>{heading}</h1>
         <p>
-          {openCount} việc
-          {overdueCount > 0 && (
+          {view === 'done' ? doneCount : openCount} việc
+          {view === 'open' && overdueCount > 0 && (
             <>
               , <span class="late">{overdueCount} quá hạn</span>
             </>
@@ -266,22 +305,12 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
         </label>
       </Reveal>
 
-      <Segmented
-        label="Trạng thái"
-        value={tab}
-        onChange={setTab}
-        options={[
-          ['open', 'Đang làm'],
-          ['done', 'Đã xong'],
-        ]}
-      />
-
-      {allTags.length > 0 && (
+      {viewTags.length > 0 && (
         <div class="tagbar">
           <button class={`tag ${!activeTag ? 'active' : ''}`} aria-pressed={!activeTag} onClick={() => setTagFilter(null)}>
             Tất cả
           </button>
-          {allTags.map((tag) => (
+          {viewTags.map((tag) => (
             <button
               class={`tag ${activeTag === tag ? 'active' : ''}`}
               aria-pressed={activeTag === tag}
@@ -293,16 +322,16 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
         </div>
       )}
 
-      <main key={tab}>
+      <main key={view}>
         {loading ? (
           <div class="empty">
             <Spinner />
           </div>
         ) : (
           <MotionList>
-            {shown.length === 0 && !(tab === 'done' && recentRecurring.length) && (
+            {shown.length === 0 && !(view === 'done' && recentRecurring.length) && (
               <p class="empty" key="empty">
-                {q || activeTag ? 'Không có việc nào khớp' : tab === 'open' ? 'Không còn việc nào' : 'Chưa hoàn thành việc nào'}
+                {q || activeTag ? 'Không có việc nào khớp' : view === 'open' ? 'Không còn việc nào' : 'Chưa hoàn thành việc nào'}
               </p>
             )}
             {shown.length > 0 &&
@@ -328,7 +357,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
                   </ul>
                 </section>
               ))}
-            {tab === 'done' && recentRecurring.length > 0 && (
+            {view === 'done' && recentRecurring.length > 0 && (
               <section key="recurring">
                 <h2 data-flip="h-recurring">Việc định kỳ đã làm gần đây</h2>
                 <ul class="list">
@@ -356,7 +385,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
       </main>
 
       <Composer
-        hidden={tab === 'done'}
+        hidden={view === 'done'}
         onAdd={quickAdd}
         onDetails={(title) => edit({ title, tags: activeTag ? [activeTag] : [] })}
         clearRef={clearComposer}
@@ -402,6 +431,8 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
         <Settings
           user={user}
           queued={queued}
+          doneCount={doneCount}
+          onShowDone={showDone}
           onClose={() => setSettingsOpen(false)}
           onLogout={onLogout}
           onSignedOut={onSignedOut}

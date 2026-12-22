@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { api } from './api.js';
 import { disablePush, syncPush } from './push.js';
 import { Chevron } from './icons.jsx';
@@ -43,7 +43,7 @@ function Disclosure({ label, danger, children }) {
   );
 }
 
-export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
+export function Settings({ user, queued, doneCount, onShowDone, onClose, onLogout, onSignedOut }) {
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [current, setCurrent] = useState('');
@@ -52,6 +52,7 @@ export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
   const [deletePw, setDeletePw] = useState('');
   const [busy, setBusy] = useState(false);
   const push = usePush(user.id, setError);
+  const close = useRef();
 
   const run = async (fn) => {
     setBusy(true);
@@ -110,6 +111,7 @@ export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
     <Sheet
       title="Tài khoản"
       onClose={onClose}
+      closeRef={close}
       right={(close) => (
         <button type="button" class="text-btn strong" onClick={close}>
           Xong
@@ -134,6 +136,21 @@ export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
           {error}
         </p>
       )}
+
+      <Group>
+        <button
+          type="button"
+          class="cell tap"
+          onClick={() => {
+            onShowDone();
+            close.current();
+          }}
+        >
+          <span class="cell-label">Việc đã xong</span>
+          {doneCount > 0 && <span class="cell-value">{doneCount}</span>}
+          <Chevron size={16} />
+        </button>
+      </Group>
 
       <Group note="Nhắc việc sắp đến hạn, ngay cả khi không mở app.">
         <SwitchCell

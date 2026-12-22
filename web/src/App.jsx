@@ -81,7 +81,7 @@ function AuthScreen({ onAuth }) {
   return (
     <div class="auth">
       <form onSubmit={submit}>
-        <img src="/icons/logo.svg" alt="" width="72" height="72" />
+        <img src="/icons/logo-ink.svg" alt="" width="72" height="72" />
         <h1>{mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</h1>
         <div class="cells">
           <input

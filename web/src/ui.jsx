@@ -62,17 +62,3 @@ export function SwitchCell({ label, detail, checked, disabled, onChange }) {
     </label>
   );
 }
-
-export function Segmented({ value, options, onChange, label }) {
-  const index = options.findIndex(([v]) => v === value);
-  return (
-    <div class="segmented" role="group" aria-label={label} style={{ '--n': options.length, '--i': index }}>
-      <span class="thumb" />
-      {options.map(([v, l]) => (
-        <button type="button" aria-pressed={v === value} onClick={() => onChange(v)}>
-          {l}
-        </button>
-      ))}
-    </div>
-  );
-}

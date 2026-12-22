@@ -12,12 +12,13 @@
 - Thêm nhanh ở ô **Việc mới** dưới đáy màn hình; bấm **+** bên trái để mở form đầy đủ. Vuốt một việc sang trái để xoá
 - Hạn chót, ghi chú, **mức ưu tiên** (bình thường / quan trọng / khẩn cấp), **nhãn** (#nhà, #công việc…)
 - **Tìm kiếm** không cần gõ dấu ("dong tien" tìm ra "Đóng tiền"), lọc theo nhãn, sắp xếp theo hạn hoặc ưu tiên
+- Màn hình chính chỉ có việc chưa xong; việc đã xong nằm trong menu tài khoản (nút tròn góc phải) → **Việc đã xong**
 - Danh sách chia nhóm theo hạn (Quá hạn, Hôm nay, Ngày mai…) hoặc theo mức ưu tiên; việc quá hạn màu đỏ
 
 **Việc định kỳ**
 - Lặp theo ngày / tuần / tháng, mỗi N kỳ, hoặc **theo thứ trong tuần** (vd T2, T4, T6)
 - Đánh xong thì hạn tự chuyển sang kỳ kế tiếp; lặp theo tháng giữ đúng ngày gốc (31/01 → 28/02 → 31/03)
-- **Lịch sử** các lần đã làm và **chuỗi** số kỳ liên tiếp không bỏ lỡ; tab "Đã xong" có các lần làm gần đây
+- **Lịch sử** các lần đã làm và **chuỗi** số kỳ liên tiếp không bỏ lỡ; trang **Việc đã xong** có các lần làm gần đây
 
 **Thông báo đẩy** (cron mỗi 5 phút, nên có thể trễ tối đa ~5 phút)
 - **Sắp hết hạn**: mỗi việc chọn nhắc đúng giờ / 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày trước

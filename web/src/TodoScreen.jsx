@@ -130,7 +130,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
         }),
       );
       if (r.unchanged) return showToast(elsewhere);
-      const text = t.done ? 'Đã chuyển về việc cần làm' : recurring ? 'Đã xong lần này, chuyển sang kỳ sau' : 'Đã xong';
+      const text = t.done ? 'Đã chuyển về Todos' : recurring ? 'Đã xong lần này, chuyển sang kỳ sau' : 'Đã xong';
       showToast(text, async () => {
         const u = await store.undoToggle(t, recurring, r.opId);
         if (u.unchanged) showToast(elsewhere);
@@ -233,7 +233,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
     setSearchOpen(!searchOpen);
   };
 
-  const heading = view === 'done' ? 'Việc đã xong' : 'Việc cần làm';
+  const heading = view === 'done' ? 'Việc đã xong' : 'Todos';
 
   return (
     <div class="app">

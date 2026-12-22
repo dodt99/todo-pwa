@@ -1,14 +1,10 @@
 import { HttpError, json, readJson, userTz } from './http.js';
 import { pushToSubs, deleteSubs } from './webpush.js';
 import { verifyAction } from './actions.js';
-import { completeTask } from './tasks.js';
+import { completeTask, completionState } from './tasks.js';
 
 const SNOOZE_MS = 10 * 60 * 1000;
 const TEST_MESSAGE = { title: 'Todo', body: 'Thông báo thử hoạt động 🎉', tag: 'test' };
-
-/** The deadline in the token was already completed, e.g. from the same notification on another device. */
-const periodDone = async (db, claim) =>
-  !!(await db.prepare('SELECT 1 FROM completions WHERE task_id = ? AND due_at = ?').bind(claim.taskId, claim.dueAt).first());
 
 /** No session: the notification buttons authenticate with a signed per-task token. */
 export async function notifyActionRoute(request, env, path, method) {
@@ -26,19 +22,17 @@ export async function notifyActionRoute(request, env, path, method) {
     .first();
   if (!task) throw new HttpError(404, 'Không tìm thấy việc');
   const now = Date.now();
-  const moved = !!task.repeat_unit && task.due_at !== claim.dueAt;
-  const finished = !!task.done || (moved && (await periodDone(db, claim)));
+  const state = await completionState(db, task, claim.dueAt);
 
   if (b.action === 'done') {
-    if (finished) return json({ ok: true });
-    // Completing now would tick off a period this notification was not about.
-    if (moved) throw new HttpError(409, 'Việc này đã đổi hạn');
+    if (state === 'done') return json({ ok: true });
+    if (state === 'moved') throw new HttpError(409, 'Việc này đã đổi hạn');
     const user = await db.prepare('SELECT tz_offset FROM users WHERE id = ?').bind(claim.userId).first();
     await completeTask(db, task, userTz(user || {}, env), now);
     return json({ ok: true });
   }
   if (b.action === 'snooze') {
-    if (finished) return json({ ok: true });
+    if (state === 'done') return json({ ok: true });
     await db
       .prepare('UPDATE tasks SET snoozed_until = ?, updated_at = ? WHERE id = ?')
       .bind(now + SNOOZE_MS, now, task.id)

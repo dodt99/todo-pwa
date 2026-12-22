@@ -35,13 +35,13 @@ function send(op) {
     case 'update':
       return api(`/tasks/${id}`, { method: 'PUT', body: op.body });
     case 'toggle':
-      return api(`/tasks/${id}/toggle`, { method: 'POST' });
+      return api(`/tasks/${id}/toggle`, { method: 'POST', body: op.body });
     case 'delete':
       return api(`/tasks/${id}`, { method: 'DELETE' });
     case 'restore':
       return api(`/tasks/${id}/restore`, { method: 'POST' });
     case 'undoComplete':
-      return api(`/tasks/${id}/undo-complete`, { method: 'POST' });
+      return api(`/tasks/${id}/undo-complete`, { method: 'POST', body: op.body });
     default:
       throw new Error(`unknown op ${op.type}`);
   }
@@ -58,6 +58,13 @@ export function useTaskStore({ onUnauthorized, onError }) {
   const flushing = useRef(false);
   // Temporary id -> server id, for undo snapshots taken before an offline create was synced.
   const idMap = useRef(new Map());
+  // Toggles that changed nothing because another device had done the same (or moved the task).
+  // Undoing one of these would undo the other device's work.
+  const noops = useRef(new Set());
+  const markNoop = (op) => {
+    noops.current.add(op.id);
+    if (readQueue().some((o) => o.undoes === op.id)) setQueue(readQueue().filter((o) => o.undoes !== op.id));
+  };
   const real = (t) => (idMap.current.has(t.id) ? { ...t, id: idMap.current.get(t.id) } : t);
 
   const setTasks = (fn) => {
@@ -127,7 +134,7 @@ export function useTaskStore({ onUnauthorized, onError }) {
   async function flush() {
     if (flushing.current) return;
     flushing.current = true;
-    let sent = 0;
+    let settled = 0;
     try {
       for (;;) {
         const op = readQueue()[0];
@@ -136,19 +143,22 @@ export function useTaskStore({ onUnauthorized, onError }) {
           const res = await send(op);
           setOffline(false);
           applyResult(op, res);
+          if (res.unchanged) markNoop(op);
           setQueue(readQueue().filter((o) => o.id !== op.id));
-          sent++;
+          settled++;
         } catch (e) {
           if (classify(e) === 'stop') break;
           if (e.status !== 404) onError(`Không đồng bộ được: ${e.message}`);
+          markNoop(op);
           setQueue(readQueue().filter((o) => o.id !== op.id));
+          settled++; // the local change was wrong, so it has to be replaced by the server's state too
         }
       }
     } finally {
       flushing.current = false;
     }
     // Pull fresh state (streaks, server-computed dates) once everything is through.
-    if (sent && !readQueue().length) refresh();
+    if (settled && !readQueue().length) refresh();
   }
 
   /**
@@ -158,9 +168,11 @@ export function useTaskStore({ onUnauthorized, onError }) {
   const perform = async (op, optimistic) => {
     op.id = uid();
     const enqueue = () => {
+      // The server works out the next period from when it was ticked, not from when it syncs.
+      if (op.type === 'toggle') op.body.at = Date.now();
       setQueue([...readQueue(), op]);
       setTasks(optimistic);
-      return { queued: true };
+      return { queued: true, opId: op.id };
     };
     if (readQueue().length || navigator.onLine === false) {
       const r = enqueue();
@@ -171,7 +183,7 @@ export function useTaskStore({ onUnauthorized, onError }) {
       const res = await send(op);
       setOffline(false);
       applyResult(op, res);
-      return res;
+      return { ...res, opId: op.id };
     } catch (e) {
       if (e.status === 0) {
         setOffline(true);
@@ -179,6 +191,7 @@ export function useTaskStore({ onUnauthorized, onError }) {
       }
       if (e.status === 401) onUnauthorized();
       else onError(e.message);
+      if (e.status === 409) refresh(); // this device was showing old data
       throw e;
     }
   };
@@ -229,7 +242,7 @@ export function useTaskStore({ onUnauthorized, onError }) {
     toggle(task) {
       task = real(task);
       const now = Date.now();
-      return perform({ type: 'toggle', taskId: task.id }, (list) =>
+      return perform({ type: 'toggle', taskId: task.id, body: { done: !task.done, dueAt: task.dueAt } }, (list) =>
         list.map((t) => {
           if (t.id !== task.id) return t;
           if (t.done) return pending({ ...t, done: false, doneAt: null });
@@ -254,12 +267,14 @@ export function useTaskStore({ onUnauthorized, onError }) {
       ]);
     },
 
-    undoToggle(snapshot, wasRecurringCompletion) {
+    async undoToggle(snapshot, wasRecurringCompletion, opId) {
+      if (noops.current.has(opId)) return { unchanged: true };
       snapshot = real(snapshot);
+      const { done, dueAt } = snapshot;
       const op = wasRecurringCompletion
-        ? { type: 'undoComplete', taskId: snapshot.id }
-        : { type: 'toggle', taskId: snapshot.id };
-      return perform(op, (list) => list.map((t) => (t.id === snapshot.id ? pending(snapshot) : t)));
+        ? { type: 'undoComplete', body: { dueAt } }
+        : { type: 'toggle', body: { done, dueAt } };
+      return perform({ ...op, taskId: snapshot.id, undoes: opId }, (list) => list.map((t) => (t.id === snapshot.id ? pending(snapshot) : t)));
     },
   };
 }

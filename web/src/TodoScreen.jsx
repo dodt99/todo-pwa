@@ -69,9 +69,14 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
   const toggle = (t) =>
     withBusy(t.id, async () => {
       const recurring = !t.done && !!t.repeatUnit && t.dueAt != null;
-      await store.toggle(t);
+      const elsewhere = `Việc này đã được ${t.done ? 'mở lại' : 'đánh xong'} trên máy khác`;
+      const r = await store.toggle(t);
+      if (r.unchanged) return showToast(elsewhere);
       const text = t.done ? 'Đã chuyển về Đang làm' : recurring ? 'Đã xong lần này, chuyển sang kỳ sau' : 'Đã xong';
-      showToast(text, () => store.undoToggle(t, recurring));
+      showToast(text, async () => {
+        const u = await store.undoToggle(t, recurring, r.opId);
+        if (u.unchanged) showToast(elsewhere);
+      });
     });
 
   const remove = (t) =>

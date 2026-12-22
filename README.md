@@ -31,6 +31,7 @@
 
 **Offline**
 - Mở app và xem việc khi không có mạng; thêm/sửa/xoá/đánh xong vẫn được, tự đồng bộ khi có mạng lại
+- Nhiều máy cùng đánh xong một việc, kể cả lúc offline, chỉ tính một lần
 - Dark mode, cài lên màn hình chính như app
 
 ## Cấu trúc

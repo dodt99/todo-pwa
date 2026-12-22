@@ -9,14 +9,15 @@
 
 **Công việc**
 - Thêm, sửa, xoá, đánh dấu xong. Xoá hoặc đánh xong nhầm thì bấm **Hoàn tác** trong vài giây
+- Thêm nhanh ở ô **Việc mới** dưới đáy màn hình; bấm **+** bên trái để mở form đầy đủ. Vuốt một việc sang trái để xoá
 - Hạn chót, ghi chú, **mức ưu tiên** (bình thường / quan trọng / khẩn cấp), **nhãn** (#nhà, #công việc…)
 - **Tìm kiếm** không cần gõ dấu ("dong tien" tìm ra "Đóng tiền"), lọc theo nhãn, sắp xếp theo hạn hoặc ưu tiên
-- Việc quá hạn màu đỏ, sắp đến hạn (< 24h) màu vàng
+- Danh sách chia nhóm theo hạn (Quá hạn, Hôm nay, Ngày mai…) hoặc theo mức ưu tiên; việc quá hạn màu đỏ
 
 **Việc định kỳ**
 - Lặp theo ngày / tuần / tháng, mỗi N kỳ, hoặc **theo thứ trong tuần** (vd T2, T4, T6)
 - Đánh xong thì hạn tự chuyển sang kỳ kế tiếp; lặp theo tháng giữ đúng ngày gốc (31/01 → 28/02 → 31/03)
-- **Lịch sử** các lần đã làm và **chuỗi** 🔥 số kỳ liên tiếp không bỏ lỡ; tab "Đã xong" có các lần làm gần đây
+- **Lịch sử** các lần đã làm và **chuỗi** số kỳ liên tiếp không bỏ lỡ; tab "Đã xong" có các lần làm gần đây
 
 **Thông báo đẩy** (cron mỗi 5 phút, nên có thể trễ tối đa ~5 phút)
 - **Sắp hết hạn**: mỗi việc chọn nhắc đúng giờ / 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày trước
@@ -53,7 +54,11 @@ worker/
 web/
   src/store.js        dữ liệu + hàng đợi offline
   src/push.js         bật/tắt thông báo, giữ đăng ký push khớp với server
-  src/TodoScreen.jsx  màn hình chính; TaskForm, TaskItem, Settings…
+  src/TodoScreen.jsx  màn hình chính; TaskForm, TaskItem, Composer, Settings…
+  src/Sheet.jsx       bảng trượt từ dưới lên, kéo xuống để đóng
+  src/MotionList.jsx  chuyển động khi việc được thêm, xoá, đổi chỗ
+  src/ui.jsx          các dòng cài đặt kiểu iOS (công tắc, chọn, nhóm)
+  src/style.css       màu, cỡ chữ và toàn bộ giao diện
   public/sw.js        service worker (cache, push, nút thông báo)
 ```
 
@@ -168,6 +173,6 @@ Test: `cd worker && npm test`.
 
 ## Lưu ý về thông báo
 
-- Bấm biểu tượng 🔕 ở góc trên để bật thông báo; app sẽ gửi một thông báo thử.
+- Bấm hình tròn có chữ cái đầu tên bạn ở góc trên → bật **Thông báo trên máy này**; app sẽ gửi một thông báo thử.
 - **iPhone/iPad** (iOS 16.4+): phải mở bằng Safari → Chia sẻ → **Thêm vào MH chính**, rồi mở app từ màn hình chính mới bật được thông báo.
 - Giờ trong nội dung thông báo theo múi giờ thiết bị của từng người (lấy khi đăng nhập/mở app); `TZ_OFFSET_MINUTES` chỉ là mặc định.

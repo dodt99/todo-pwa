@@ -349,7 +349,6 @@ textarea.cell-field { resize: none; overflow: hidden; min-height: 72px; font-siz
 .splash { min-height: 100dvh; display: grid; place-items: center; color: var(--text-2); }
 .auth { min-height: 100dvh; display: grid; place-items: center; padding: 24px var(--gutter); background: var(--grouped); }
 .auth form { display: grid; gap: 16px; justify-items: center; width: 100%; max-width: 340px; padding-bottom: 8vh; }
-.auth img { border-radius: 17px; }
 .auth h1 { margin-bottom: 8px; font-size: 1.75rem; letter-spacing: -0.02em; }
 .auth .cells { width: 100%; }
 .auth .cell-field { min-height: 50px; }

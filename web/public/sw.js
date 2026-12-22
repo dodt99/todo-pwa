@@ -4,7 +4,7 @@ const API = new URL(location.href).searchParams.get('api') || location.origin;
 // Written by src/push.js: the subscription the server has for this device.
 const PUSH_STATE = 'todo-push';
 const PUSH_STATE_URL = '/push-state';
-const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon.svg'];
+const SHELL = ['/', '/manifest.webmanifest', '/icons/logo-192.png', '/icons/badge-96.png', '/icons/logo.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
@@ -70,8 +70,8 @@ self.addEventListener('push', (e) => {
     body: data.body || '',
     tag: data.tag,
     renotify: !!data.tag,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    icon: '/icons/logo-192.png',
+    badge: '/icons/badge-96.png', // Android keeps only its shape
     data: { url: data.url || '/', token: data.token },
   };
   // Buttons on the notification (Android/desktop; iOS ignores them).
@@ -126,7 +126,7 @@ async function runAction(action, token) {
   } catch {
     await self.registration.showNotification('Todo', {
       body: 'Không thực hiện được, hãy mở app để thử lại.',
-      icon: '/icons/icon-192.png',
+      icon: '/icons/logo-192.png',
       tag: 'action-error',
     });
   }

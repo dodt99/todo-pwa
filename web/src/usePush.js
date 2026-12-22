@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import { pushSupported, currentSubscription, enablePush, disablePush, testPush, onPushChange } from './push.js';
 
-export function PushToggle({ userId, onError, withLabel = false }) {
-  const [on, setOn] = useState(false);
-  const [busy, setBusy] = useState(false);
+/** Notifications on this device: `on` is null until known, `toggle` switches them on or off. */
+export function usePush(userId, onError) {
   const supported = pushSupported();
+  const [on, setOn] = useState(supported ? null : false);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!supported) return;
@@ -13,7 +14,7 @@ export function PushToggle({ userId, onError, withLabel = false }) {
     return onPushChange(read);
   }, []);
 
-  const click = async () => {
+  const toggle = async () => {
     if (!supported) {
       onError('Trình duyệt không hỗ trợ thông báo đẩy. Trên iPhone, hãy "Thêm vào MH chính" rồi mở từ đó.');
       return;
@@ -33,15 +34,5 @@ export function PushToggle({ userId, onError, withLabel = false }) {
     }
   };
 
-  return (
-    <button
-      class={withLabel ? 'secondary' : `ghost icon bell ${on ? 'on' : ''}`}
-      onClick={click}
-      disabled={busy}
-      title={on ? 'Tắt thông báo' : 'Bật thông báo'}
-    >
-      {on ? '🔔' : '🔕'}
-      {withLabel && (on ? ' Tắt thông báo trên máy này' : ' Bật thông báo trên máy này')}
-    </button>
-  );
+  return { on, busy, toggle };
 }

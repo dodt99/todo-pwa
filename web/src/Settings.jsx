@@ -1,12 +1,46 @@
 import { useState } from 'preact/hooks';
 import { api } from './api.js';
 import { disablePush, syncPush } from './push.js';
-import { PushToggle } from './PushToggle.jsx';
+import { Chevron } from './icons.jsx';
+import { Sheet } from './Sheet.jsx';
+import { Group, Reveal, SwitchCell } from './ui.jsx';
+import { usePush } from './usePush.js';
 
 function offsetLabel(min) {
   const sign = min >= 0 ? '+' : '-';
   const a = Math.abs(min);
   return `UTC${sign}${Math.floor(a / 60)}${a % 60 ? `:${String(a % 60).padStart(2, '0')}` : ''}`;
+}
+
+function PasswordCell({ label, value, onChange, isNew }) {
+  return (
+    <label class="cell">
+      <span class="cell-label">{label}</span>
+      <input
+        type="password"
+        placeholder={isNew ? 'Ít nhất 6 ký tự' : 'Bắt buộc'}
+        autocomplete={isNew ? 'new-password' : 'current-password'}
+        minLength={isNew ? 6 : undefined}
+        value={value}
+        onInput={(e) => onChange(e.target.value)}
+        required
+      />
+    </label>
+  );
+}
+
+/** A row that unfolds the form under it. */
+function Disclosure({ label, danger, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" class={`cell tap ${danger ? 'danger' : ''}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span class="cell-label">{label}</span>
+        <Chevron size={16} />
+      </button>
+      <Reveal open={open}>{children}</Reveal>
+    </>
+  );
 }
 
 export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
@@ -17,6 +51,7 @@ export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
   const [confirmNext, setConfirmNext] = useState('');
   const [deletePw, setDeletePw] = useState('');
   const [busy, setBusy] = useState(false);
+  const push = usePush(user.id, setError);
 
   const run = async (fn) => {
     setBusy(true);
@@ -72,101 +107,79 @@ export function Settings({ user, queued, onClose, onLogout, onSignedOut }) {
   };
 
   return (
-    <div class="overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="sheet">
-        <div class="row between">
-          <h2>Tài khoản</h2>
-          <button class="ghost" onClick={onClose} aria-label="Đóng">
-            ✕
-          </button>
-        </div>
-        <p class="muted">
-          Đăng nhập: <strong>{user.username}</strong> · múi giờ {offsetLabel(user.tzOffset ?? 420)}
+    <Sheet
+      title="Tài khoản"
+      onClose={onClose}
+      right={(close) => (
+        <button type="button" class="text-btn strong" onClick={close}>
+          Xong
+        </button>
+      )}
+    >
+      <div class="profile">
+        <span class="avatar large" aria-hidden="true">
+          {user.username[0]}
+        </span>
+        <strong>{user.username}</strong>
+        <span>Múi giờ {offsetLabel(user.tzOffset ?? 420)}</span>
+      </div>
+
+      {msg && (
+        <p class="success" role="status">
+          {msg}
         </p>
+      )}
+      {error && (
+        <p class="error" role="alert">
+          {error}
+        </p>
+      )}
 
-        {msg && <p class="banner ok">{msg}</p>}
-        {error && <p class="error">{error}</p>}
+      <Group note="Nhắc việc sắp đến hạn, ngay cả khi không mở app.">
+        <SwitchCell
+          label="Thông báo trên máy này"
+          checked={!!push.on}
+          disabled={push.busy}
+          onChange={() => {
+            setError('');
+            push.toggle();
+          }}
+        />
+      </Group>
 
-        <section>
-          <h3>Thông báo</h3>
-          <PushToggle withLabel userId={user.id} onError={setError} />
-        </section>
-
-        <section>
-          <h3>Đổi mật khẩu</h3>
+      <Group>
+        <Disclosure label="Đổi mật khẩu">
           <form onSubmit={changePassword}>
             <input type="text" autocomplete="username" value={user.username} hidden readOnly />
-            <label>
-              Mật khẩu hiện tại
-              <input
-                type="password"
-                autocomplete="current-password"
-                value={current}
-                onInput={(e) => setCurrent(e.target.value)}
-                required
-              />
-            </label>
-            <div class="grid2">
-              <label>
-                Mật khẩu mới
-                <input
-                  type="password"
-                  autocomplete="new-password"
-                  minLength={6}
-                  value={next}
-                  onInput={(e) => setNext(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                Nhập lại
-                <input
-                  type="password"
-                  autocomplete="new-password"
-                  minLength={6}
-                  value={confirmNext}
-                  onInput={(e) => setConfirmNext(e.target.value)}
-                  required
-                />
-              </label>
-            </div>
-            <button class="primary" disabled={busy}>
-              Đổi mật khẩu
+            <PasswordCell label="Hiện tại" value={current} onChange={setCurrent} />
+            <PasswordCell label="Mới" value={next} onChange={setNext} isNew />
+            <PasswordCell label="Nhập lại" value={confirmNext} onChange={setConfirmNext} isNew />
+            <button class="cell tap action" disabled={busy}>
+              Lưu mật khẩu mới
             </button>
           </form>
-        </section>
+        </Disclosure>
+      </Group>
 
-        <section>
-          <h3>Phiên đăng nhập</h3>
-          <div class="row wrap">
-            <button class="secondary" onClick={logout} disabled={busy}>
-              Đăng xuất
-            </button>
-            <button class="secondary" onClick={logoutAll} disabled={busy}>
-              Đăng xuất mọi thiết bị
-            </button>
-          </div>
-        </section>
+      <Group>
+        <button type="button" class="cell tap" onClick={logout} disabled={busy}>
+          Đăng xuất
+        </button>
+        <button type="button" class="cell tap" onClick={logoutAll} disabled={busy}>
+          Đăng xuất mọi thiết bị
+        </button>
+      </Group>
 
-        <section class="danger">
-          <h3>Xoá tài khoản</h3>
+      <Group>
+        <Disclosure label="Xoá tài khoản" danger>
           <form onSubmit={deleteAccount}>
-            <label>
-              Nhập mật khẩu để xác nhận
-              <input
-                type="password"
-                autocomplete="current-password"
-                value={deletePw}
-                onInput={(e) => setDeletePw(e.target.value)}
-                required
-              />
-            </label>
-            <button class="danger-btn" disabled={busy}>
+            <PasswordCell label="Mật khẩu" value={deletePw} onChange={setDeletePw} />
+            <button class="cell tap danger" disabled={busy}>
               Xoá tài khoản và mọi dữ liệu
             </button>
           </form>
-        </section>
-      </div>
-    </div>
+        </Disclosure>
+      </Group>
+    </Sheet>
   );
 }

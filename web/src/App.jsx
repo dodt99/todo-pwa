@@ -4,6 +4,7 @@ import { disablePush, syncPush } from './push.js';
 import { clearLocalData } from './store.js';
 import { tzOffset } from './format.js';
 import { TodoScreen } from './TodoScreen.jsx';
+import { Spinner } from './icons.jsx';
 
 const USER_KEY = 'todo.user';
 
@@ -46,7 +47,7 @@ export function App() {
     signOutLocal();
   };
 
-  if (checking) return <div class="center muted">Đang tải…</div>;
+  if (checking) return <div class="splash"><Spinner /></div>;
   if (!user) return <AuthScreen onAuth={signIn} />;
   return <TodoScreen user={user} onLogout={logout} onSignedOut={signOutLocal} />;
 }
@@ -79,37 +80,52 @@ function AuthScreen({ onAuth }) {
 
   return (
     <div class="auth">
-      <form class="card" onSubmit={submit}>
-        <div class="logo">✓</div>
+      <form onSubmit={submit}>
+        <img src="/icons/logo.svg" alt="" width="72" height="72" />
         <h1>{mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</h1>
-        <label>
-          Username
-          <input value={username} onInput={(e) => setUsername(e.target.value)} autocomplete="username" required autofocus />
-        </label>
-        <label>
-          Mật khẩu
+        <div class="cells">
           <input
+            class="cell-field"
+            placeholder="Tên đăng nhập"
+            aria-label="Tên đăng nhập"
+            value={username}
+            onInput={(e) => setUsername(e.target.value)}
+            autocomplete="username"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck={false}
+            required
+            autofocus
+          />
+          <input
+            class="cell-field"
             type="password"
+            placeholder="Mật khẩu"
+            aria-label="Mật khẩu"
             value={password}
             onInput={(e) => setPassword(e.target.value)}
             autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
             minLength={6}
             required
           />
-        </label>
-        {error && <p class="error">{error}</p>}
+        </div>
+        {error && (
+          <p class="error" role="alert">
+            {error}
+          </p>
+        )}
         <button class="primary" disabled={busy}>
-          {busy ? '…' : mode === 'login' ? 'Đăng nhập' : 'Đăng ký'}
+          {busy ? <Spinner /> : mode === 'login' ? 'Đăng nhập' : 'Đăng ký'}
         </button>
         <button
           type="button"
-          class="link"
+          class="text-btn"
           onClick={() => {
             setMode(mode === 'login' ? 'register' : 'login');
             setError('');
           }}
         >
-          {mode === 'login' ? 'Chưa có tài khoản? Đăng ký' : 'Đã có tài khoản? Đăng nhập'}
+          {mode === 'login' ? 'Tạo tài khoản mới' : 'Đã có tài khoản? Đăng nhập'}
         </button>
       </form>
     </div>

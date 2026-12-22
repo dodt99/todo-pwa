@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from './api.js';
 import { useTaskStore } from './store.js';
-import { fold, formatDate } from './format.js';
+import { fold, formatDate, groupTasks } from './format.js';
+import { wait } from './motion.js';
+import { Close, Search, Sort, Spinner, Tick } from './icons.jsx';
+import { MotionList } from './MotionList.jsx';
+import { Composer } from './Composer.jsx';
 import { TaskItem } from './TaskItem.jsx';
 import { TaskForm } from './TaskForm.jsx';
 import { Settings } from './Settings.jsx';
-import { PushToggle } from './PushToggle.jsx';
+import { Reveal, Segmented } from './ui.jsx';
 
 const UNDO_MS = 6000;
+const TOAST_OUT_MS = 250; // as long as .toast.leaving in style.css
+const TICK_MS = 600; // a ticked task stays put this long, so the tick is seen before the row moves
 
 export function TodoScreen({ user, onLogout, onSignedOut }) {
   const [error, setError] = useState('');
@@ -17,15 +23,20 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
   const [tab, setTab] = useState('open');
   const [editing, setEditing] = useState(null); // null | {} (new) | task
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [quick, setQuick] = useState('');
   const [search, setSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [tagFilter, setTagFilter] = useState(null);
   const [sortBy, setSortBy] = useState(() => localStorage.getItem('todo.sort') || 'due');
   const [busy, setBusy] = useState(() => new Set()); // task ids with a request in flight
+  const [ticked, setTicked] = useState(() => new Map()); // id -> the task as it was when its box was tapped
+  const [removed, setRemoved] = useState(() => new Set()); // ids hidden while their delete is in flight
   const [now, setNow] = useState(Date.now());
-  const [toast, setToast] = useState(null); // { text, undo }
+  const [scrolled, setScrolled] = useState(false);
+  const [toast, setToast] = useState(null); // { text, undo, leaving }
   const [completions, setCompletions] = useState(null);
   const toastTimer = useRef();
+  const searchBox = useRef();
+  const clearComposer = useRef();
 
   // Re-render every minute so "quá hạn" / "sắp đến hạn" stay current while the app is open.
   useEffect(() => {
@@ -35,6 +46,13 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
 
   useEffect(() => localStorage.setItem('todo.sort', sortBy), [sortBy]);
 
+  // The large title gives way to a small one in the bar once it scrolls out.
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 32);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   // Recent recurring completions for the "Đã xong" tab.
   useEffect(() => {
     if (tab !== 'done') return;
@@ -43,10 +61,15 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
       .catch(() => setCompletions(null));
   }, [tab, tasks]);
 
+  const hideToast = () => {
+    clearTimeout(toastTimer.current);
+    setToast((t) => t && { ...t, undo: null, leaving: true });
+    toastTimer.current = setTimeout(() => setToast(null), TOAST_OUT_MS);
+  };
   const showToast = (text, undo) => {
     clearTimeout(toastTimer.current);
     setToast({ text, undo });
-    toastTimer.current = setTimeout(() => setToast(null), UNDO_MS);
+    toastTimer.current = setTimeout(hideToast, UNDO_MS);
   };
 
   // Blocks double taps: a second toggle on a recurring task would skip a whole period.
@@ -70,7 +93,14 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
     withBusy(t.id, async () => {
       const recurring = !t.done && !!t.repeatUnit && t.dueAt != null;
       const elsewhere = `Việc này đã được ${t.done ? 'mở lại' : 'đánh xong'} trên máy khác`;
-      const r = await store.toggle(t);
+      setTicked((m) => new Map(m).set(t.id, t));
+      const [r] = await Promise.all([store.toggle(t), wait(TICK_MS)]).finally(() =>
+        setTicked((m) => {
+          const next = new Map(m);
+          next.delete(t.id);
+          return next;
+        }),
+      );
       if (r.unchanged) return showToast(elsewhere);
       const text = t.done ? 'Đã chuyển về Đang làm' : recurring ? 'Đã xong lần này, chuyển sang kỳ sau' : 'Đã xong';
       showToast(text, async () => {
@@ -81,35 +111,56 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
 
   const remove = (t) =>
     withBusy(t.id, async () => {
-      await store.remove(t);
+      setRemoved((s) => new Set(s).add(t.id));
+      await store.remove(t).finally(() =>
+        setRemoved((s) => {
+          const next = new Set(s);
+          next.delete(t.id);
+          return next;
+        }),
+      );
       showToast(`Đã xoá "${t.title}"`, () => store.restore(t));
     });
 
+  /** Opens the form on a task, or on a new one when it has no id. */
+  const edit = (task) => {
+    setError('');
+    setEditing(task);
+  };
   const save = async (data) => {
+    setError('');
     try {
       if (editing.id) await store.update(editing, data);
       else {
         await store.create(data);
-        setQuick('');
+        clearComposer.current();
       }
-      setEditing(null);
+      return true;
     } catch {
-      // error shown by the store; keep the form open
+      return false; // the store reported why; the form stays open and shows it
     }
   };
 
-  const quickAdd = async (e) => {
-    e.preventDefault();
-    const title = quick.trim();
-    if (!title) return;
-    // Clear right away so typing the next task is not wiped when this request returns.
-    setQuick('');
+  const quickAdd = async (title) => {
     try {
-      await store.create({ title, tags: tagFilter ? [tagFilter] : [] });
+      await store.create({ title, tags: activeTag ? [activeTag] : [] });
+      return true;
     } catch {
-      setQuick((cur) => cur || title); // put it back unless something new was typed
+      return false;
     }
   };
+
+  // The same object on every render (rows compare their props), always calling the latest functions.
+  const latest = useRef();
+  latest.current = { toggle, edit, remove };
+  const actions = useMemo(
+    () => ({
+      toggle: (t) => latest.current.toggle(t),
+      edit: (t) => latest.current.edit(t),
+      remove: (t) => latest.current.remove(t),
+    }),
+    [],
+  );
 
   const allTags = useMemo(() => {
     const seen = new Map();
@@ -117,14 +168,17 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
     return [...seen.values()].sort((a, b) => a.localeCompare(b, 'vi'));
   }, [tasks]);
 
+  // Null again when the last task with this tag is gone, or there would be no way to clear the filter.
+  const activeTag = allTags.find((t) => t.toLowerCase() === tagFilter?.toLowerCase()) ?? null;
   const q = fold(search.trim());
   const matches = (t) =>
-    (!tagFilter || (t.tags || []).some((x) => x.toLowerCase() === tagFilter.toLowerCase())) &&
+    (!activeTag || (t.tags || []).some((x) => x.toLowerCase() === activeTag.toLowerCase())) &&
     (!q || fold(`${t.title} ${t.notes} ${(t.tags || []).join(' ')}`).includes(q));
 
   const byDue = (a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity);
   const shown = tasks
-    .filter((t) => (tab === 'done' ? t.done : !t.done) && matches(t))
+    .map((t) => ticked.get(t.id) ?? t)
+    .filter((t) => !removed.has(t.id) && (tab === 'done' ? t.done : !t.done) && matches(t))
     .sort((a, b) => {
       if (tab === 'done') return (b.doneAt ?? 0) - (a.doneAt ?? 0);
       if (sortBy === 'priority') return (b.priority || 0) - (a.priority || 0) || byDue(a, b);
@@ -135,71 +189,103 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
   const openCount = tasks.filter((t) => !t.done).length;
   const overdueCount = tasks.filter((t) => !t.done && t.dueAt != null && t.dueAt < now).length;
 
+  const groups = tab === 'open' ? groupTasks(shown, sortBy, now) : [{ key: 'done', tasks: shown }];
+  const plain = groups.length === 1 && (groups[0].key === 'none' || groups[0].key === 'done'); // needs no heading
+
+  const toggleSearch = () => {
+    if (searchOpen) {
+      setSearch('');
+      searchBox.current.blur();
+    } else {
+      // Focus within the tap itself: iOS does not bring up the keyboard for a later focus().
+      searchBox.current.closest('.reveal').inert = false;
+      searchBox.current.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    setSearchOpen(!searchOpen);
+  };
+
   return (
     <div class="app">
-      <header>
-        <div>
-          <h1>Việc cần làm</h1>
-          <p class="muted small">
-            {user.username} · {openCount} việc
-            {overdueCount > 0 && <span class="overdue"> · {overdueCount} quá hạn</span>}
-          </p>
-        </div>
-        <div class="row">
-          <PushToggle userId={user.id} onError={setError} />
-          <button class="ghost icon" onClick={() => setSettingsOpen(true)} aria-label="Tài khoản" title="Tài khoản">
-            ⚙︎
-          </button>
-        </div>
-      </header>
-
-      {(offline || queued > 0) && (
-        <p class="banner info">
-          {offline ? 'Đang offline. ' : ''}
-          {queued > 0 ? `${queued} thay đổi chờ đồng bộ.` : 'Thay đổi sẽ đồng bộ khi có mạng.'}
-        </p>
-      )}
-
-      <form class="quick" onSubmit={quickAdd}>
-        <input placeholder="Thêm việc nhanh…" value={quick} onInput={(e) => setQuick(e.target.value)} />
-        <button class="primary" type="submit" disabled={!quick.trim()}>
-          Thêm
-        </button>
-        <button
-          class="ghost"
-          type="button"
-          onClick={() => setEditing({ title: quick, tags: tagFilter ? [tagFilter] : [] })}
-          title="Thêm chi tiết"
-        >
-          ⋯
-        </button>
-      </form>
-
-      <div class="toolbar">
-        <input
-          type="search"
-          class="search"
-          placeholder="🔍 Tìm kiếm…"
-          value={search}
-          onInput={(e) => setSearch(e.target.value)}
-        />
-        {tab === 'open' && (
+      <header class={`nav ${scrolled ? 'scrolled' : ''}`}>
+        <span class="nav-title" aria-hidden="true">
+          Việc cần làm
+        </span>
+        <label class="icon-btn" title="Sắp xếp" inert={tab !== 'open'}>
+          <Sort />
           <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sắp xếp">
             <option value="due">Theo hạn</option>
             <option value="priority">Theo ưu tiên</option>
           </select>
+        </label>
+        <button
+          class={`icon-btn ${searchOpen ? 'on' : ''}`}
+          onClick={toggleSearch}
+          aria-expanded={searchOpen}
+          aria-label="Tìm kiếm"
+          title="Tìm kiếm"
+        >
+          <Search />
+        </button>
+        <button class="icon-btn" onClick={() => setSettingsOpen(true)} aria-label="Tài khoản" title="Tài khoản">
+          <span class="avatar">{user.username[0]}</span>
+        </button>
+      </header>
+
+      <div class="hero">
+        <h1>Việc cần làm</h1>
+        <p>
+          {openCount} việc
+          {overdueCount > 0 && (
+            <>
+              , <span class="late">{overdueCount} quá hạn</span>
+            </>
+          )}
+        </p>
+        {(offline || queued > 0) && (
+          <p class="sync" role="status">
+            {offline ? 'Đang offline. ' : ''}
+            {queued > 0 ? `${queued} thay đổi chờ đồng bộ.` : 'Thay đổi sẽ đồng bộ khi có mạng.'}
+          </p>
         )}
       </div>
 
+      <Reveal open={searchOpen}>
+        <label class="search">
+          <Search size={18} />
+          <input
+            ref={searchBox}
+            type="search"
+            placeholder="Tìm kiếm"
+            aria-label="Tìm kiếm"
+            value={search}
+            onInput={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && toggleSearch()}
+            enterkeyhint="search"
+          />
+        </label>
+      </Reveal>
+
+      <Segmented
+        label="Trạng thái"
+        value={tab}
+        onChange={setTab}
+        options={[
+          ['open', 'Đang làm'],
+          ['done', 'Đã xong'],
+        ]}
+      />
+
       {allTags.length > 0 && (
         <div class="tagbar">
-          <button class={`tag ${!tagFilter ? 'active' : ''}`} onClick={() => setTagFilter(null)}>
+          <button class={`tag ${!activeTag ? 'active' : ''}`} aria-pressed={!activeTag} onClick={() => setTagFilter(null)}>
             Tất cả
           </button>
           {allTags.map((tag) => (
             <button
-              class={`tag ${tagFilter === tag ? 'active' : ''}`}
-              onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
+              class={`tag ${activeTag === tag ? 'active' : ''}`}
+              aria-pressed={activeTag === tag}
+              onClick={() => setTagFilter(activeTag === tag ? null : tag)}
             >
               #{tag}
             </button>
@@ -207,78 +293,90 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
         </div>
       )}
 
-      <nav class="tabs">
-        <button class={tab === 'open' ? 'active' : ''} onClick={() => setTab('open')}>
-          Đang làm
+      <main key={tab}>
+        {loading ? (
+          <div class="empty">
+            <Spinner />
+          </div>
+        ) : (
+          <MotionList>
+            {shown.length === 0 && !(tab === 'done' && recentRecurring.length) && (
+              <p class="empty" key="empty">
+                {q || activeTag ? 'Không có việc nào khớp' : tab === 'open' ? 'Không còn việc nào' : 'Chưa hoàn thành việc nào'}
+              </p>
+            )}
+            {shown.length > 0 &&
+              groups.map((g) => (
+                <section key={g.key}>
+                  {!plain && (
+                    <h2 class={g.key === 'late' ? 'late' : ''} data-flip={`h-${g.key}`}>
+                      {g.title}
+                    </h2>
+                  )}
+                  <ul class="list">
+                    {g.tasks.map((t) => (
+                      <TaskItem
+                        key={t.id}
+                        task={t}
+                        checked={ticked.has(t.id) ? !t.done : t.done}
+                        timeOnly={g.timeOnly}
+                        now={now}
+                        busy={busy.has(t.id)}
+                        actions={actions}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            {tab === 'done' && recentRecurring.length > 0 && (
+              <section key="recurring">
+                <h2 data-flip="h-recurring">Việc định kỳ đã làm gần đây</h2>
+                <ul class="list">
+                  {recentRecurring.map((c) => (
+                    <li class="row done">
+                      <div class="row-content">
+                        <span class="check" aria-hidden="true">
+                          <Tick />
+                        </span>
+                        <div class="row-body">
+                          <div class="title">{c.title}</div>
+                          <div class="meta">
+                            <span>Xong {formatDate(c.completedAt)}</span>
+                            <span>Kỳ {formatDate(c.dueAt)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </MotionList>
+        )}
+      </main>
+
+      <Composer
+        hidden={tab === 'done'}
+        onAdd={quickAdd}
+        onDetails={(title) => edit({ title, tags: activeTag ? [activeTag] : [] })}
+        clearRef={clearComposer}
+      />
+
+      {error && !editing && (
+        <button class="alert" role="alert" onClick={() => setError('')} title="Đóng">
+          <span>{error}</span>
+          <Close size={16} />
         </button>
-        <button class={tab === 'done' ? 'active' : ''} onClick={() => setTab('done')}>
-          Đã xong
-        </button>
-      </nav>
-
-      {error && (
-        <p class="error banner" onClick={() => setError('')}>
-          {error}
-        </p>
       )}
-
-      {loading ? (
-        <p class="center muted">Đang tải…</p>
-      ) : shown.length === 0 && !(tab === 'done' && recentRecurring.length) ? (
-        <p class="center muted">
-          {q || tagFilter ? 'Không có việc nào khớp' : tab === 'open' ? 'Không có việc nào 🎉' : 'Chưa hoàn thành việc nào'}
-        </p>
-      ) : (
-        shown.length > 0 && (
-          <ul class="list">
-            {shown.map((t) => (
-              <TaskItem
-                key={t.id}
-                task={t}
-                now={now}
-                busy={busy.has(t.id)}
-                onToggle={toggle}
-                onEdit={setEditing}
-                onDelete={remove}
-                onTag={setTagFilter}
-              />
-            ))}
-          </ul>
-        )
-      )}
-
-      {tab === 'done' && recentRecurring.length > 0 && (
-        <>
-          <h3 class="section">Việc định kỳ đã làm gần đây</h3>
-          <ul class="list">
-            {recentRecurring.map((c) => (
-              <li class="task done compact">
-                <span class="check static">✓</span>
-                <div class="body">
-                  <div class="title">{c.title}</div>
-                  <div class="meta">
-                    <span class="chip">Xong {formatDate(c.completedAt)}</span>
-                    <span class="chip">Kỳ {formatDate(c.dueAt)}</span>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-
-      <button class="fab" onClick={() => setEditing({ tags: tagFilter ? [tagFilter] : [] })} aria-label="Thêm việc">
-        +
-      </button>
 
       {toast && !editing && !settingsOpen && (
-        <div class="toast" role="status">
+        <div class={`toast ${toast.leaving ? 'leaving' : ''}`} role="status">
           <span>{toast.text}</span>
           {toast.undo && (
             <button
               onClick={() => {
                 const undo = toast.undo;
-                setToast(null);
+                hideToast();
                 undo().catch(() => {});
               }}
             >
@@ -288,7 +386,18 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
         </div>
       )}
 
-      {editing && <TaskForm task={editing} allTags={allTags} onSave={save} onClose={() => setEditing(null)} />}
+      {editing && (
+        <TaskForm
+          key={editing.id ?? 'new'}
+          task={editing}
+          userId={user.id}
+          allTags={allTags}
+          saveError={error}
+          onSave={save}
+          onDelete={remove}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {settingsOpen && (
         <Settings
           user={user}

@@ -1,20 +1,36 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from './api.js';
 import { WEEKDAYS, localWeekday } from '../../shared/recurrence.js';
 import {
   UNIT_LABEL,
   WEEKDAY_LABEL,
+  WEEKDAY_NAME,
   PRIORITY,
   REMIND_OPTIONS,
   toInputValue,
   tzOffset,
+  defaultDue,
   formatDate,
+  formatDue,
 } from './format.js';
+import { Close, Flame } from './icons.jsx';
+import { Sheet } from './Sheet.jsx';
+import { Group, Reveal, SelectCell, SwitchCell } from './ui.jsx';
+import { usePush } from './usePush.js';
 
-export function TaskForm({ task, allTags, onSave, onClose }) {
+const REPEAT_OPTIONS = [
+  ['', 'Không lặp'],
+  ['day', 'Theo ngày'],
+  ['week', 'Theo tuần'],
+  ['month', 'Theo tháng'],
+];
+
+/** `onSave` resolves to true once the task is stored; `saveError` is shown when it was not. */
+export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, onClose }) {
   const [title, setTitle] = useState(task.title || '');
   const [notes, setNotes] = useState(task.notes || '');
-  const [due, setDue] = useState(toInputValue(task.dueAt));
+  const [hasDue, setHasDue] = useState(task.dueAt != null);
+  const [due, setDue] = useState(() => toInputValue(task.dueAt ?? defaultDue()));
   const [repeatUnit, setRepeatUnit] = useState(task.repeatUnit || '');
   const [repeatEvery, setRepeatEvery] = useState(task.repeatEvery || 1);
   const [repeatDays, setRepeatDays] = useState(task.repeatDays || 0);
@@ -22,9 +38,12 @@ export function TaskForm({ task, allTags, onSave, onClose }) {
   const [priority, setPriority] = useState(task.priority || 0);
   const [tags, setTags] = useState(task.tags || []);
   const [tagInput, setTagInput] = useState('');
-  const [error, setError] = useState('');
+  const [pushError, setPushError] = useState('');
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState(null);
+  const push = usePush(userId, setPushError);
+  const close = useRef();
+  const notesBox = useRef();
 
   const synced = typeof task.id === 'number';
   useEffect(() => {
@@ -35,12 +54,25 @@ export function TaskForm({ task, allTags, onSave, onClose }) {
     }
   }, []);
 
+  // The notes field grows with its text.
+  useLayoutEffect(() => {
+    const el = notesBox.current;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [notes]);
+
   const toggleDay = (d) => setRepeatDays((m) => m ^ (1 << d));
+
+  const changeHasDue = (on) => {
+    setHasDue(on);
+    if (!on) setRepeatUnit(''); // repeating needs a first deadline
+  };
 
   const changeUnit = (unit) => {
     setRepeatUnit(unit);
+    if (unit) setHasDue(true);
     // Start the weekday picker on the due date's weekday.
-    if (unit === 'week' && !repeatDays && due) setRepeatDays(1 << localWeekday(new Date(due).getTime(), tzOffset()));
+    if (unit === 'week' && !repeatDays) setRepeatDays(1 << localWeekday(new Date(due).getTime(), tzOffset()));
   };
 
   const addTag = (raw) => {
@@ -49,173 +81,235 @@ export function TaskForm({ task, allTags, onSave, onClose }) {
     setTagInput('');
   };
 
-  const submit = async (e) => {
-    e.preventDefault();
-    if (repeatUnit && !due) return setError('Việc định kỳ cần có hạn (lần đầu tiên)');
+  const fields = () => {
     const pendingTag = tagInput.trim();
-    setSaving(true);
-    await onSave({
+    return {
       title,
       notes,
-      dueAt: due ? new Date(due).getTime() : null,
+      dueAt: hasDue ? new Date(due).getTime() : null,
       repeatUnit: repeatUnit || null,
       repeatEvery: Number(repeatEvery) || 1,
       repeatDays: repeatUnit === 'week' && repeatDays ? repeatDays : null,
-      remindBefore: due && remind !== '' ? Number(remind) : null,
+      remindBefore: hasDue && remind !== '' ? Number(remind) : null,
       priority: Number(priority),
       tags: pendingTag ? [...tags, pendingTag] : tags,
-    });
-    setSaving(false);
+    };
+  };
+  const initial = useRef(null);
+  initial.current ??= JSON.stringify(fields());
+  const discardOk = () => JSON.stringify(fields()) === initial.current || confirm('Bỏ những thay đổi chưa lưu?');
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    if (await onSave(fields())) close.current();
+    else setSaving(false);
   };
 
   const suggestions = allTags.filter((t) => !tags.some((x) => x.toLowerCase() === t.toLowerCase()));
+  const willNotify = hasDue && (remind !== '' || !!repeatUnit);
 
   return (
-    <div class="overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <form class="sheet" onSubmit={submit}>
-        <h2>{task.id ? 'Sửa việc' : 'Việc mới'}</h2>
-        <label>
-          Tiêu đề
-          <input value={title} onInput={(e) => setTitle(e.target.value)} required maxLength={200} autofocus />
-        </label>
-        <label>
-          Ghi chú
-          <textarea rows={3} value={notes} onInput={(e) => setNotes(e.target.value)} />
-        </label>
-        <label>
-          Hạn
-          <div class="row">
-            <input type="datetime-local" value={due} onInput={(e) => setDue(e.target.value)} />
-            {due && (
-              <button type="button" class="ghost" onClick={() => setDue('')} aria-label="Bỏ hạn">
-                ✕
+    <Sheet
+      title={task.id ? 'Chi tiết' : 'Việc mới'}
+      onClose={onClose}
+      onSubmit={submit}
+      confirmClose={discardOk}
+      closeRef={close}
+      left={(dismiss) => (
+        <button type="button" class="text-btn" onClick={dismiss}>
+          Huỷ
+        </button>
+      )}
+      right={() => (
+        <button class="text-btn strong" disabled={saving || !title.trim()}>
+          Lưu
+        </button>
+      )}
+    >
+      {saveError && (
+        <p class="error" role="alert">
+          {saveError}
+        </p>
+      )}
+
+      <Group>
+        <input
+          class="cell-field title-field"
+          placeholder="Tiêu đề"
+          aria-label="Tiêu đề"
+          value={title}
+          onInput={(e) => setTitle(e.target.value)}
+          required
+          maxLength={200}
+          autofocus={!task.id}
+          enterkeyhint="done"
+        />
+        <textarea
+          ref={notesBox}
+          class="cell-field"
+          placeholder="Ghi chú"
+          aria-label="Ghi chú"
+          rows={2}
+          value={notes}
+          onInput={(e) => setNotes(e.target.value)}
+        />
+      </Group>
+
+      <Group
+        note={
+          willNotify &&
+          push.on === false && (
+            <>
+              {pushError || 'Thông báo đang tắt trên máy này.'}{' '}
+              <button type="button" class="inline-link" onClick={push.toggle} disabled={push.busy}>
+                Bật thông báo
               </button>
-            )}
-          </div>
-        </label>
-        <div class="grid2">
-          <label>
-            Nhắc
-            <select value={remind} onChange={(e) => setRemind(e.target.value)} disabled={!due}>
-              {REMIND_OPTIONS.map(([v, l]) => (
-                <option value={v}>{l}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Ưu tiên
-            <select value={priority} onChange={(e) => setPriority(e.target.value)}>
-              {PRIORITY.map((p) => (
-                <option value={p.value}>{p.label}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <div class="grid2">
-          <label>
-            Lặp lại
-            <select value={repeatUnit} onChange={(e) => changeUnit(e.target.value)}>
-              <option value="">Không lặp</option>
-              <option value="day">Theo ngày</option>
-              <option value="week">Theo tuần</option>
-              <option value="month">Theo tháng</option>
-            </select>
-          </label>
-          {repeatUnit && (
-            <label>
-              Mỗi
-              <div class="row">
-                <input
-                  type="number"
-                  min={1}
-                  max={365}
-                  value={repeatEvery}
-                  onInput={(e) => setRepeatEvery(e.target.value)}
-                />
-                <span class="muted">{UNIT_LABEL[repeatUnit]}</span>
-              </div>
-            </label>
-          )}
-        </div>
-        {repeatUnit === 'week' && (
-          <div class="field">
-            <span class="label">Vào các thứ</span>
-            <div class="weekdays">
-              {WEEKDAYS.map((d) => (
-                <button
-                  type="button"
-                  class={repeatDays & (1 << d) ? 'on' : ''}
-                  aria-pressed={!!(repeatDays & (1 << d))}
-                  onClick={() => toggleDay(d)}
-                >
-                  {WEEKDAY_LABEL[d]}
-                </button>
-              ))}
-            </div>
-            {!repeatDays && <p class="hint">Không chọn thứ nào: lặp đúng thứ của hạn đầu tiên.</p>}
-          </div>
-        )}
-        <div class="field">
-          <span class="label">Nhãn</span>
-          <div class="tags-edit">
-            {tags.map((t) => (
-              <button type="button" class="tag active" onClick={() => setTags(tags.filter((x) => x !== t))}>
-                #{t} ✕
-              </button>
-            ))}
+            </>
+          )
+        }
+      >
+        <SwitchCell
+          label="Hạn"
+          detail={hasDue && formatDue(new Date(due).getTime())}
+          checked={hasDue}
+          onChange={changeHasDue}
+        />
+        <Reveal open={hasDue}>
+          <div class="cell">
             <input
-              class="tag-input"
-              placeholder="Thêm nhãn…"
-              value={tagInput}
-              onInput={(e) => (e.target.value.includes(',') ? addTag(e.target.value) : setTagInput(e.target.value))}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && tagInput.trim()) {
-                  e.preventDefault();
-                  addTag(tagInput);
-                }
-              }}
+              type="datetime-local"
+              class="datetime"
+              aria-label="Ngày giờ hạn"
+              value={due}
+              onInput={(e) => (e.target.value ? setDue(e.target.value) : changeHasDue(false))}
             />
           </div>
-          {suggestions.length > 0 && (
-            <div class="tags-suggest">
-              {suggestions.slice(0, 12).map((t) => (
-                <button type="button" class="tag" onClick={() => addTag(t)}>
-                  + #{t}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+          <SelectCell label="Nhắc" value={remind} options={REMIND_OPTIONS} onChange={setRemind} />
+        </Reveal>
+        <SelectCell label="Lặp lại" value={repeatUnit} options={REPEAT_OPTIONS} onChange={changeUnit} />
+        <Reveal open={!!repeatUnit}>
+          <label class="cell">
+            <span class="cell-label">Mỗi</span>
+            <span class="cell-value">
+              <input
+                type="number"
+                class="number"
+                inputMode="numeric"
+                min={1}
+                max={365}
+                disabled={!repeatUnit}
+                value={repeatEvery}
+                onInput={(e) => setRepeatEvery(e.target.value)}
+              />
+              {UNIT_LABEL[repeatUnit]}
+            </span>
+          </label>
+        </Reveal>
+        <Reveal open={repeatUnit === 'week'}>
+          <div class="cell weekdays" role="group" aria-label="Lặp vào các thứ">
+            {WEEKDAYS.map((d) => (
+              <button
+                type="button"
+                aria-pressed={!!(repeatDays & (1 << d))}
+                aria-label={WEEKDAY_NAME[d]}
+                onClick={() => toggleDay(d)}
+              >
+                {WEEKDAY_LABEL[d]}
+              </button>
+            ))}
+          </div>
+          {!repeatDays && <p class="note inside">Chưa chọn thứ nào: lặp đúng thứ của hạn đầu tiên.</p>}
+        </Reveal>
+      </Group>
 
-        {history && (
-          <div class="history">
-            <div class="row">
-              <strong>🔥 Chuỗi {history.streak} kỳ</strong>
-              <span class="muted">· đã làm {history.total} lần</span>
-            </div>
-            {history.completions.length > 0 && (
-              <ul>
-                {history.completions.slice(0, 10).map((c) => (
-                  <li>
-                    Kỳ {formatDate(c.dueAt)} — xong {formatDate(c.completedAt)}
-                    {c.completedAt > c.dueAt ? <span class="overdue"> (trễ)</span> : null}
-                  </li>
-                ))}
-              </ul>
-            )}
+      <Group>
+        <SelectCell
+          label="Ưu tiên"
+          value={priority}
+          options={PRIORITY.map((p) => [p.value, p.label])}
+          onChange={setPriority}
+        />
+      </Group>
+
+      <Group>
+        <div class="cell tags-edit">
+          {tags.map((t) => (
+            <button
+              type="button"
+              class="tag active"
+              onClick={() => setTags(tags.filter((x) => x !== t))}
+              aria-label={`Bỏ nhãn ${t}`}
+            >
+              #{t}
+              <Close size={12} />
+            </button>
+          ))}
+          <input
+            placeholder="Thêm nhãn"
+            aria-label="Thêm nhãn"
+            value={tagInput}
+            enterkeyhint="done"
+            onInput={(e) => (e.target.value.includes(',') ? addTag(e.target.value) : setTagInput(e.target.value))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && tagInput.trim()) {
+                e.preventDefault();
+                addTag(tagInput);
+              }
+            }}
+          />
+        </div>
+        {suggestions.length > 0 && (
+          <div class="cell tags-suggest">
+            {suggestions.slice(0, 12).map((t) => (
+              <button type="button" class="tag" onClick={() => addTag(t)} aria-label={`Thêm nhãn ${t}`}>
+                #{t}
+              </button>
+            ))}
           </div>
         )}
+      </Group>
 
-        {error && <p class="error">{error}</p>}
-        <div class="row end">
-          <button type="button" class="ghost" onClick={onClose}>
-            Huỷ
+      {history && (
+        <Group label="Lịch sử">
+          <div class="cell">
+            <span class="cell-label">Chuỗi liên tiếp</span>
+            <span class="cell-value">
+              <Flame size={16} />
+              {history.streak} kỳ
+            </span>
+          </div>
+          <div class="cell">
+            <span class="cell-label">Đã làm</span>
+            <span class="cell-value">{history.total} lần</span>
+          </div>
+          {history.completions.slice(0, 10).map((c) => (
+            <div class="cell past">
+              <span class="cell-label">Kỳ {formatDate(c.dueAt)}</span>
+              <span class={`cell-value ${c.completedAt > c.dueAt ? 'late' : ''}`}>
+                {c.completedAt > c.dueAt ? 'Trễ, xong' : 'Xong'} {formatDate(c.completedAt)}
+              </span>
+            </div>
+          ))}
+        </Group>
+      )}
+
+      {task.id && (
+        <Group>
+          <button
+            type="button"
+            class="cell tap danger"
+            disabled={saving}
+            onClick={() => {
+              close.current();
+              onDelete(task);
+            }}
+          >
+            Xoá việc
           </button>
-          <button class="primary" disabled={saving}>
-            Lưu
-          </button>
-        </div>
-      </form>
-    </div>
+        </Group>
+      )}
+    </Sheet>
   );
 }

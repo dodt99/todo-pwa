@@ -2,10 +2,19 @@ import { WEEKDAYS } from '../../shared/recurrence.js';
 
 export const UNIT_LABEL = { day: 'ngày', week: 'tuần', month: 'tháng' };
 export const WEEKDAY_LABEL = { 0: 'CN', 1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7' };
+export const WEEKDAY_NAME = {
+  0: 'Chủ nhật',
+  1: 'Thứ hai',
+  2: 'Thứ ba',
+  3: 'Thứ tư',
+  4: 'Thứ năm',
+  5: 'Thứ sáu',
+  6: 'Thứ bảy',
+};
 export const PRIORITY = [
   { value: 0, label: 'Bình thường' },
-  { value: 1, label: 'Quan trọng', chip: '! Quan trọng', cls: 'amber' },
-  { value: 2, label: 'Khẩn cấp', chip: '‼ Khẩn', cls: 'red' },
+  { value: 1, label: 'Quan trọng', mark: '!' },
+  { value: 2, label: 'Khẩn cấp', mark: '!!' },
 ];
 export const REMIND_OPTIONS = [
   ['', 'Không nhắc'],
@@ -25,18 +34,61 @@ export function toInputValue(ms) {
   return d.toISOString().slice(0, 16);
 }
 
+/** Suggested deadline when one is switched on: this evening, or tomorrow morning once it is late. */
+export function defaultDue(now = new Date()) {
+  const evening = now.getHours() < 17;
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + (evening ? 0 : 1), evening ? 18 : 9).getTime();
+}
+
+const startOfDay = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+/** Calendar days from today to `ms`: 0 = today, 1 = tomorrow, -1 = yesterday. */
+const daysFromNow = (ms) => Math.round((startOfDay(new Date(ms)) - startOfDay(new Date())) / 864e5);
+
+// Made once: creating a formatter is slow, and every row in the list needs them.
+const time = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit' });
+const DAY_PARTS = { weekday: 'short', day: '2-digit', month: '2-digit' };
+const day = new Intl.DateTimeFormat('vi-VN', DAY_PARTS);
+const dayWithYear = new Intl.DateTimeFormat('vi-VN', { ...DAY_PARTS, year: 'numeric' });
+
+export const formatTime = (ms) => time.format(ms);
+
 export function formatDue(ms) {
-  const d = new Date(ms);
-  const now = new Date();
-  const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-  const startOfDay = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((startOfDay(d) - startOfDay(now)) / 864e5);
-  if (days === 0) return `Hôm nay ${time}`;
-  if (days === 1) return `Ngày mai ${time}`;
-  if (days === -1) return `Hôm qua ${time}`;
-  const opts = { weekday: 'short', day: '2-digit', month: '2-digit' };
-  if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
-  return `${d.toLocaleDateString('vi-VN', opts)} ${time}`;
+  const at = formatTime(ms);
+  const days = daysFromNow(ms);
+  if (days === 0) return `Hôm nay ${at}`;
+  if (days === 1) return `Ngày mai ${at}`;
+  if (days === -1) return `Hôm qua ${at}`;
+  const sameYear = new Date(ms).getFullYear() === new Date().getFullYear();
+  return `${(sameYear ? day : dayWithYear).format(ms)} ${at}`;
+}
+
+const DUE_GROUPS = [
+  { key: 'late', title: 'Quá hạn' },
+  { key: 'today', title: 'Hôm nay', timeOnly: true },
+  { key: 'tomorrow', title: 'Ngày mai', timeOnly: true },
+  { key: 'week', title: '7 ngày tới' },
+  { key: 'later', title: 'Sau đó' },
+  { key: 'none', title: 'Không có hạn' },
+];
+function dueGroup(t, now) {
+  if (t.dueAt == null) return 'none';
+  if (t.dueAt < now) return 'late';
+  const days = daysFromNow(t.dueAt);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  return days <= 7 ? 'week' : 'later';
+}
+
+/** Splits sorted open tasks into titled groups, by deadline or by priority. Empty groups are left out. */
+export function groupTasks(tasks, sortBy, now) {
+  const groups =
+    sortBy === 'priority'
+      ? [...PRIORITY].reverse().map((p) => ({ key: `p${p.value}`, title: p.label }))
+      : DUE_GROUPS;
+  const keyOf = (t) => (sortBy === 'priority' ? `p${t.priority || 0}` : dueGroup(t, now));
+  const byKey = new Map(groups.map((g) => [g.key, { ...g, tasks: [] }]));
+  for (const t of tasks) byKey.get(keyOf(t)).tasks.push(t);
+  return [...byKey.values()].filter((g) => g.tasks.length);
 }
 
 /** "21/12 18:00" (adds the year when it is not this year). */

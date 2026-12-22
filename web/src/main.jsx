@@ -1,7 +1,12 @@
 import { render } from 'preact';
 import { App } from './App.jsx';
 import { BASE } from './api.js';
+import { trackKeyboard } from './motion.js';
 import './style.css';
+
+trackKeyboard();
+// Safari only applies :active styles on pages that listen for touches.
+document.addEventListener('touchstart', () => {}, { passive: true });
 
 render(<App />, document.getElementById('app'));
 

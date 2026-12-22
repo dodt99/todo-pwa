@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, getToken, setToken } from './api.js';
-import { disablePush } from './push.js';
+import { disablePush, syncPush } from './push.js';
 import { clearLocalData } from './store.js';
 import { tzOffset } from './format.js';
 import { TodoScreen } from './TodoScreen.jsx';
@@ -14,9 +14,13 @@ export function App() {
   const signIn = (u) => {
     localStorage.setItem(USER_KEY, JSON.stringify(u));
     setUser(u);
+    syncPush(u.id).catch(() => {}); // retried the next time the app opens
   };
 
-  /** Local sign-out: drops the token and this device's cached data. */
+  /**
+   * Local sign-out: drops the token and this device's cached data. Notifications stay as they are,
+   * so an expired session does not silently end reminders; syncPush sorts them out at sign-in.
+   */
   const signOutLocal = () => {
     setToken(null);
     localStorage.removeItem(USER_KEY);

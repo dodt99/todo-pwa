@@ -1,6 +1,9 @@
 // Service worker: offline app shell + Web Push.
 const CACHE = 'todo-v3';
 const API = new URL(location.href).searchParams.get('api') || location.origin;
+// Written by src/push.js: the subscription the server has for this device.
+const PUSH_STATE = 'todo-push';
+const PUSH_STATE_URL = '/push-state';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -10,7 +13,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))),
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PUSH_STATE).map((k) => caches.delete(k)))),
   );
   self.clients.claim();
 });
@@ -79,6 +82,34 @@ self.addEventListener('push', (e) => {
     ];
   }
   e.waitUntil(self.registration.showNotification(data.title || 'Todo', options));
+});
+
+// The browser replaced or dropped this device's subscription. Tell the server right away, because
+// reminders to the old one are lost until the app is next opened. Firefox does not say what the old
+// one was, hence the saved copy.
+async function renewSubscription(fresh) {
+  const cache = await caches.open(PUSH_STATE);
+  const state = await cache.match(PUSH_STATE_URL).then((r) => r && r.json());
+  if (!state) return; // notifications are off on this device
+  let sub = fresh || (await self.registration.pushManager.getSubscription());
+  if (!sub) {
+    const { publicKey } = await fetch(`${API}/api/push/key`).then((r) => r.json());
+    sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
+  }
+  const subscription = sub.toJSON();
+  const res = await fetch(`${API}/api/push/renew`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old: { endpoint: state.endpoint, auth: state.auth }, subscription }),
+  });
+  if (!res.ok) return; // e.g. signed out from another device
+  const next = { userId: state.userId, endpoint: subscription.endpoint, auth: subscription.keys.auth };
+  await cache.put(PUSH_STATE_URL, new Response(JSON.stringify(next)));
+}
+
+self.addEventListener('pushsubscriptionchange', (e) => {
+  // Anything that fails here is repaired by the app the next time it opens.
+  e.waitUntil(renewSubscription(e.newSubscription).catch(() => {}));
 });
 
 async function runAction(action, token) {

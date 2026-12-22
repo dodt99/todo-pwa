@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api } from './api.js';
-import { pushSupported, currentSubscription, enablePush, disablePush } from './push.js';
+import { pushSupported, currentSubscription, enablePush, disablePush, testPush, onPushChange } from './push.js';
 
-export function PushToggle({ onError, withLabel = false }) {
+export function PushToggle({ userId, onError, withLabel = false }) {
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const supported = pushSupported();
 
   useEffect(() => {
-    if (supported) currentSubscription().then((s) => setOn(!!s && Notification.permission === 'granted'));
+    if (!supported) return;
+    const read = () => currentSubscription().then((s) => setOn(!!s && Notification.permission === 'granted'));
+    read();
+    return onPushChange(read);
   }, []);
 
   const click = async () => {
@@ -20,11 +22,9 @@ export function PushToggle({ onError, withLabel = false }) {
     try {
       if (on) {
         await disablePush();
-        setOn(false);
       } else {
-        await enablePush();
-        setOn(true);
-        await api('/push/test', { method: 'POST' }).catch(() => {});
+        await enablePush(userId);
+        await testPush();
       }
     } catch (e) {
       onError(e.message);

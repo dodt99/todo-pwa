@@ -101,6 +101,22 @@ async function present(db, row, tz, now = Date.now()) {
 }
 
 /**
+ * What "xong" means now for someone who last saw this task due at `seenDue`:
+ * 'open' = go ahead, 'done' = that work was already completed (e.g. on another device),
+ * 'moved' = the recurring task got another deadline, so completing it would tick off a period
+ * they were not looking at.
+ */
+export async function completionState(db, row, seenDue) {
+  if (row.done) return 'done';
+  if (!row.repeat_unit || row.due_at === seenDue) return 'open';
+  const c = await db
+    .prepare('SELECT 1 FROM completions WHERE task_id = ? AND due_at = ?')
+    .bind(row.id, seenDue ?? null)
+    .first();
+  return c ? 'done' : 'moved';
+}
+
+/**
  * Marks a task complete. Recurring tasks record a completion and move to the next period;
  * others become done. Shared by the app and the notification "Xong" button.
  */
@@ -235,21 +251,37 @@ export async function taskRoutes(request, env, user, path, method) {
   if (action === '' && method === 'GET') return json({ task: await present(db, current, tz, now) });
 
   if (action === 'toggle' && method === 'POST') {
-    const row = current.done
-      ? await db
-          .prepare('UPDATE tasks SET done = 0, done_at = NULL, updated_at = ? WHERE id = ? RETURNING *')
-          .bind(now, id)
-          .first()
-      : await completeTask(db, current, tz, now);
-    return json({ task: await present(db, row, tz, now), recurring: !current.done && !!current.repeat_unit });
+    // `done` is the wanted result and `dueAt` the deadline the device was showing, so a device with
+    // old data cannot undo or skip what another one did. `at` is when an offline change was made.
+    // Older clients send no body and just flip the task.
+    const b = (await request.json().catch(() => null)) ?? {};
+    const explicit = typeof b.done === 'boolean';
+    const done = explicit ? b.done : !current.done;
+    const at = Number.isFinite(b.at) ? Math.min(b.at, now) : now;
+    const state = done && explicit ? await completionState(db, current, b.dueAt) : 'open';
+    if (state === 'moved') throw new HttpError(409, 'Việc này đã đổi hạn trên máy khác');
+    const unchanged = done ? state === 'done' : !current.done;
+    let row = current;
+    if (!unchanged) {
+      row = done
+        ? await completeTask(db, current, tz, at)
+        : await db
+            .prepare('UPDATE tasks SET done = 0, done_at = NULL, updated_at = ? WHERE id = ? RETURNING *')
+            .bind(now, id)
+            .first();
+    }
+    return json({ task: await present(db, row, tz, now), recurring: done && !!current.repeat_unit, unchanged });
   }
 
   if (action === 'undo-complete' && method === 'POST') {
+    // `dueAt` is the period to undo; older clients send none and undo the latest.
+    const b = (await request.json().catch(() => null)) ?? {};
     const c = await db
       .prepare('SELECT * FROM completions WHERE task_id = ? ORDER BY id DESC LIMIT 1')
       .bind(id)
       .first();
     if (!c) throw new HttpError(409, 'Không có lần hoàn thành nào để hoàn tác');
+    if (b.dueAt != null && b.dueAt !== c.due_at) throw new HttpError(409, 'Việc này đã thay đổi trên máy khác');
     // Mark reminders for the restored deadline as sent if their time already passed, so undo
     // does not fire a burst of notifications.
     const [, updated] = await db.batch([

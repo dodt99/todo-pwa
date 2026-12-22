@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api } from './api.js';
-import { pushSupported, currentSubscription, enablePush, disablePush, onPushChange } from './push.js';
+import { pushSupported, currentSubscription, enablePush, disablePush, testPush, onPushChange } from './push.js';
 
 export function PushToggle({ userId, onError, withLabel = false }) {
   const [on, setOn] = useState(false);
@@ -25,7 +24,7 @@ export function PushToggle({ userId, onError, withLabel = false }) {
         await disablePush();
       } else {
         await enablePush(userId);
-        await api('/push/test', { method: 'POST' }).catch(() => {});
+        await testPush();
       }
     } catch (e) {
       onError(e.message);

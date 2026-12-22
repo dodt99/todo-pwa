@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import { decrypt } from 'http_ece';
 import worker from '../../src/index.js';
 
 const MIGRATIONS = new URL('../../migrations/', import.meta.url);
@@ -57,13 +58,17 @@ async function vapidKeys() {
   };
 }
 
+const browsers = new Map(); // subscription name -> private keys, to read what a device receives
+
 /** A browser subscription with valid keys. */
 export function subscription(name) {
-  const ua = crypto.createECDH('prime256v1');
-  ua.generateKeys();
+  const privateKey = crypto.createECDH('prime256v1');
+  privateKey.generateKeys();
+  const authSecret = crypto.randomBytes(16);
+  browsers.set(name, { privateKey, authSecret });
   return {
     endpoint: `https://push.example.com/${name}`,
-    keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') },
+    keys: { p256dh: privateKey.getPublicKey().toString('base64url'), auth: authSecret.toString('base64url') },
   };
 }
 
@@ -95,13 +100,15 @@ export async function setup() {
 
 /**
  * Replaces fetch with a push service. `reply(name)` gives the status for one subscription, or
- * throws to simulate a network failure. Returns the list of subscription names that were hit.
+ * throws to simulate a network failure. Returns the list of requests, each with the subscription
+ * name, the headers and the decrypted message.
  */
 export function pushService(t, reply = () => 201) {
   const hits = [];
-  t.mock.method(globalThis, 'fetch', async (url) => {
+  t.mock.method(globalThis, 'fetch', async (url, { headers, body }) => {
     const name = String(url).split('/').pop();
-    hits.push(name);
+    const message = JSON.parse(decrypt(Buffer.from(body), { version: 'aes128gcm', ...browsers.get(name) }));
+    hits.push({ name, headers, message });
     return new Response(null, { status: await reply(name) });
   });
   return hits;

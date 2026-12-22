@@ -77,6 +77,17 @@ export async function enablePush(userId) {
   changed();
 }
 
+/** Sends a test notification to this device. Throws an explanation when it did not go through. */
+export async function testPush() {
+  const { endpoint } = await currentSubscription();
+  const { sent, status } = await api('/push/test', { method: 'POST', body: { endpoint } });
+  if (sent) return;
+  let why = 'dịch vụ push của trình duyệt đang lỗi, thông báo có thể đến trễ';
+  if (status === null || [400, 401, 403].includes(status)) why = 'máy chủ cấu hình khoá VAPID chưa đúng';
+  else if ([404, 410].includes(status)) why = 'đăng ký trên máy này đã hết hiệu lực, hãy tắt rồi bật lại';
+  throw new Error(`Đã bật thông báo, nhưng gửi thử không được: ${why}${status ? ` (mã ${status})` : ''}.`);
+}
+
 /**
  * Brings the server back in line with this device after sign-in or app start: the subscription may
  * have been replaced by the browser, or removed on the server by a sign-out from another device.

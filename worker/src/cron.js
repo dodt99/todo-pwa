@@ -14,17 +14,21 @@ const DUE_GRACE = 24 * 3600 * 1000;
 // undeliverable reminders do not fill every batch.
 const RETRY_FOR = 30 * 60 * 1000;
 
-function fmtTime(ms, tz) {
-  const d = new Date(ms + tz * 60000);
+const WEEKDAY = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+
+/** "18:00 27/12", or "CN 27/12" for an all-day deadline. */
+function fmtDue(t, tz) {
+  const d = new Date(t.due_at + tz * 60000);
   const p = (n) => String(n).padStart(2, '0');
-  return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())} ${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}`;
+  const at = t.all_day ? WEEKDAY[d.getUTCDay()] : `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+  return `${at} ${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}`;
 }
 
 // The three kinds of reminder. `done` records that this one was dealt with.
 const KINDS = {
   soon: {
     title: () => '⏰ Sắp hết hạn',
-    body: (t, tz) => `${t.title} — hạn ${fmtTime(t.due_at, tz)}`,
+    body: (t, tz) => `${t.title} — hạn ${fmtDue(t, tz)}`,
     // Pointless once the deadline has passed: "Đến hạn" takes over from there.
     ttl: (t, now) => (t.due_at - now) / 1000,
     done: 'UPDATE tasks SET reminded_for = due_at WHERE id = ? AND due_at = ?',
@@ -41,6 +45,7 @@ const KINDS = {
   },
 };
 
+// All-day tasks have due_at at the hour they notify, so they need nothing special here.
 // Recurring tasks always ping when due; other tasks only if they have a reminder set.
 const PENDING = `
   WITH pending AS (

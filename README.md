@@ -14,6 +14,7 @@
 - **Tìm kiếm** không cần gõ dấu ("dong tien" tìm ra "Đóng tiền"), lọc theo nhãn, sắp xếp theo hạn hoặc ưu tiên
 - Màn hình chính chỉ có việc chưa xong; việc đã xong nằm trong menu tài khoản (nút tròn góc phải) → **Việc đã xong**
 - Danh sách chia nhóm theo hạn (Quá hạn, Hôm nay, Ngày mai…) hoặc theo mức ưu tiên; việc quá hạn màu đỏ
+- Hạn mặc định là **cả ngày**: chỉ chọn ngày, hết ngày mới tính là quá hạn. Bật **Giờ** nếu cần đúng giờ
 
 **Việc định kỳ**
 - Lặp theo ngày / tuần / tháng, mỗi N kỳ, hoặc **theo thứ trong tuần** (vd T2, T4, T6)
@@ -22,6 +23,7 @@
 
 **Thông báo đẩy** (cron mỗi 5 phút, nên có thể trễ tối đa ~5 phút)
 - **Sắp hết hạn**: mỗi việc chọn nhắc đúng giờ / 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày trước
+- Hạn cả ngày báo lúc **9:00 sáng**, trong ngày hoặc hôm trước. Đã qua 9:00 lúc tạo thì không báo bù
 - **Đến hạn**: việc định kỳ luôn báo; việc thường báo nếu có bật nhắc
 - Dịch vụ push lỗi tạm thời thì tự gửi lại, tối đa 30 phút
 - Nút **✓ Xong** và **⏰ 10 phút nữa** ngay trên thông báo (Android, máy tính; iPhone chưa hỗ trợ nút)

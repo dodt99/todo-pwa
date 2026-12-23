@@ -1,6 +1,6 @@
 import { Component } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
-import { PRIORITY, formatDue, formatTime, describeRepeat } from './format.js';
+import { PRIORITY, formatDue, formatTime, describeRepeat, isOverdue, lateAfter } from './format.js';
 import { Clock, Flame, Repeat, Tick, Trash } from './icons.jsx';
 import { EASE, reducedMotion } from './motion.js';
 
@@ -99,12 +99,13 @@ function useSwipe(onDelete) {
  */
 function Row({ task: t, checked, timeOnly, now, busy, actions }) {
   const swipe = useSwipe(() => actions.remove(t));
-  const overdue = !t.done && t.dueAt != null && t.dueAt < now;
-  const soon = !t.done && !overdue && t.dueAt != null && t.dueAt - now < 24 * 3600e3;
+  const overdue = isOverdue(t, now);
+  const soon = !t.done && !overdue && t.dueAt != null && lateAfter(t) - now < 24 * 3600e3;
   const recurring = !!t.repeatUnit;
   const prio = PRIORITY[t.priority || 0];
   const tags = t.tags || [];
-  const hasMeta = t.dueAt != null || recurring || t.streak >= 2 || tags.length > 0 || t._pending;
+  const showDue = t.dueAt != null && !(timeOnly && t.allDay); // the heading already says it all
+  const hasMeta = showDue || recurring || t.streak >= 2 || tags.length > 0 || t._pending;
   return (
     <li class={`row ${checked ? 'done' : ''}`} data-flip={`t${t.id}`} ref={swipe.row}>
       <button class="row-delete" tabIndex={-1} aria-hidden="true" onClick={() => actions.remove(t)} disabled={busy}>
@@ -140,10 +141,10 @@ function Row({ task: t, checked, timeOnly, now, busy, actions }) {
           {t.notes && <div class="notes">{t.notes}</div>}
           {hasMeta && (
             <div class="meta">
-              {t.dueAt != null && (
+              {showDue && (
                 <span class={overdue ? 'late' : soon && !timeOnly ? 'soon' : ''}>
                   {overdue && <span class="sr">Quá hạn </span>}
-                  {timeOnly ? formatTime(t.dueAt) : formatDue(t.dueAt)}
+                  {timeOnly ? formatTime(t.dueAt) : formatDue(t.dueAt, t.allDay)}
                 </span>
               )}
               {recurring && (

@@ -12,13 +12,14 @@ import {
   toInputValue,
   tzOffset,
   defaultDue,
+  firstOnWeekdays,
   formatDate,
   formatDue,
   lateAfter,
 } from './format.js';
 import { Close, Flame } from './icons.jsx';
 import { Sheet } from './Sheet.jsx';
-import { Group, Reveal, SelectCell, SwitchCell } from './ui.jsx';
+import { DateCell, Group, Reveal, SelectCell, SwitchCell } from './ui.jsx';
 import { usePush } from './usePush.js';
 
 const REPEAT_OPTIONS = [
@@ -29,10 +30,10 @@ const REPEAT_OPTIONS = [
 ];
 
 /** `onSave` resolves to true once the task is stored; `saveError` is shown when it was not. */
-export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, onClose }) {
+export function TaskForm({ task, userId, allTags, saveError, onSave, onFinish, onDelete, onClose }) {
   const [title, setTitle] = useState(task.title || '');
   const [notes, setNotes] = useState(task.notes || '');
-  const [hasDue, setHasDue] = useState(task.dueAt != null);
+  const [dueOn, setDueOn] = useState(task.dueAt != null);
   // Only the day matters unless a time is wanted; tasks that already have one keep it.
   const [allDay, setAllDay] = useState(task.dueAt == null || !!task.allDay);
   const [initialDate, initialTime] = toInputValue(task.dueAt ?? defaultDue()).split('T');
@@ -68,22 +69,21 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
     el.style.height = `${el.scrollHeight}px`;
   }, [notes]);
 
-  const due = new Date(`${date}T${allDay ? ALL_DAY_TIME : time}`).getTime();
+  // A repeating task has no deadline to switch off: it goes on for ever and only needs a next day.
+  const repeats = !!repeatUnit;
+  const hasDue = dueOn || repeats;
+  // With weekdays chosen, that is the first of them from the picked date on.
+  const day = repeatUnit === 'week' && repeatDays ? firstOnWeekdays(date, repeatDays) : date;
+  const due = new Date(`${day}T${allDay ? ALL_DAY_TIME : time}`).getTime();
   // "1 giờ trước" and the like mean nothing without a time; they come back when it is switched on again.
   const remindOptions = allDay ? ALL_DAY_REMIND_OPTIONS : REMIND_OPTIONS;
   const remindValue = remindOptions.some(([v]) => v === remind) ? remind : allDay ? '0' : remind;
 
   const toggleDay = (d) => setRepeatDays((m) => m ^ (1 << d));
 
-  const changeHasDue = (on) => {
-    setHasDue(on);
-    if (!on) setRepeatUnit(''); // repeating needs a first deadline
-  };
-
   const changeUnit = (unit) => {
     setRepeatUnit(unit);
-    if (unit) setHasDue(true);
-    // Start the weekday picker on the due date's weekday.
+    // Start the weekday picker on the date's weekday.
     if (unit === 'week' && !repeatDays) setRepeatDays(1 << localWeekday(due, tzOffset()));
   };
 
@@ -121,7 +121,7 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
   };
 
   const suggestions = allTags.filter((t) => !tags.some((x) => x.toLowerCase() === t.toLowerCase()));
-  const willNotify = hasDue && (remindValue !== '' || !!repeatUnit);
+  const willNotify = hasDue && (remindValue !== '' || repeats);
 
   return (
     <Sheet
@@ -183,22 +183,29 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
           )
         }
       >
-        <SwitchCell
-          label="Hạn"
-          detail={hasDue && formatDue(due, allDay)}
-          checked={hasDue}
-          onChange={changeHasDue}
-        />
-        <Reveal open={hasDue}>
+        <Reveal open={repeats}>
+          <DateCell
+            label={!task.done && lateAfter({ dueAt: due, allDay }) < Date.now() ? 'Kỳ đang trễ' : 'Kỳ tới'}
+            text={formatDue(due, true)}
+            value={day}
+            onChange={setDate}
+          />
+        </Reveal>
+        <Reveal open={!repeats}>
+          <SwitchCell label="Hạn" detail={hasDue && formatDue(due, allDay)} checked={hasDue} onChange={setDueOn} />
+        </Reveal>
+        <Reveal open={hasDue && !repeats}>
           <div class="cell">
             <input
               type="date"
               class="datetime"
               aria-label="Ngày hạn"
               value={date}
-              onInput={(e) => (e.target.value ? setDate(e.target.value) : changeHasDue(false))}
+              onInput={(e) => (e.target.value ? setDate(e.target.value) : setDueOn(false))}
             />
           </div>
+        </Reveal>
+        <Reveal open={hasDue}>
           <SwitchCell label="Giờ" detail={allDay && 'Cả ngày'} checked={!allDay} onChange={(on) => setAllDay(!on)} />
           <Reveal open={!allDay}>
             <div class="cell">
@@ -213,8 +220,14 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
           </Reveal>
           <SelectCell label="Nhắc" value={remindValue} options={remindOptions} onChange={setRemind} />
         </Reveal>
-        <SelectCell label="Lặp lại" value={repeatUnit} options={REPEAT_OPTIONS} onChange={changeUnit} />
-        <Reveal open={!!repeatUnit}>
+        <SelectCell
+          label="Lặp lại"
+          detail={repeats && (task.done ? 'Đã kết thúc' : 'Đến khi bạn đánh xong hẳn')}
+          value={repeatUnit}
+          options={REPEAT_OPTIONS}
+          onChange={changeUnit}
+        />
+        <Reveal open={repeats}>
           <label class="cell">
             <span class="cell-label">Mỗi</span>
             <span class="cell-value">
@@ -245,9 +258,26 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
               </button>
             ))}
           </div>
-          {!repeatDays && <p class="note inside">Chưa chọn thứ nào: lặp đúng thứ của hạn đầu tiên.</p>}
+          {!repeatDays && <p class="note inside">Chưa chọn thứ nào: lặp đúng thứ của kỳ tới.</p>}
         </Reveal>
       </Group>
+
+      {task.repeatUnit && !task.done && (
+        <Group note="Chuyển sang “Việc đã xong”, thôi lặp và thôi nhắc. Lịch sử vẫn còn.">
+          <button
+            type="button"
+            class="cell tap action"
+            disabled={saving}
+            onClick={() => {
+              if (!discardOk()) return;
+              close.current();
+              onFinish(task);
+            }}
+          >
+            Xong hẳn, không lặp nữa
+          </button>
+        </Group>
+      )}
 
       <Group>
         <SelectCell

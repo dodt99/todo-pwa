@@ -30,7 +30,7 @@ const REPEAT_OPTIONS = [
 ];
 
 /** `onSave` resolves to true once the task is stored; `saveError` is shown when it was not. */
-export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, onClose }) {
+export function TaskForm({ task, userId, allTags, saveError, onSave, onFinish, onDelete, onClose }) {
   const [title, setTitle] = useState(task.title || '');
   const [notes, setNotes] = useState(task.notes || '');
   const [dueOn, setDueOn] = useState(task.dueAt != null);
@@ -185,7 +185,7 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
       >
         <Reveal open={repeats}>
           <DateCell
-            label={lateAfter({ dueAt: due, allDay }) < Date.now() ? 'Kỳ đang trễ' : 'Kỳ tới'}
+            label={!task.done && lateAfter({ dueAt: due, allDay }) < Date.now() ? 'Kỳ đang trễ' : 'Kỳ tới'}
             text={formatDue(due, true)}
             value={day}
             onChange={setDate}
@@ -222,7 +222,7 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
         </Reveal>
         <SelectCell
           label="Lặp lại"
-          detail={repeats && 'Không có ngày kết thúc'}
+          detail={repeats && (task.done ? 'Đã kết thúc' : 'Đến khi bạn đánh xong hẳn')}
           value={repeatUnit}
           options={REPEAT_OPTIONS}
           onChange={changeUnit}
@@ -261,6 +261,23 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
           {!repeatDays && <p class="note inside">Chưa chọn thứ nào: lặp đúng thứ của kỳ tới.</p>}
         </Reveal>
       </Group>
+
+      {task.repeatUnit && !task.done && (
+        <Group note="Chuyển sang “Việc đã xong”, thôi lặp và thôi nhắc. Lịch sử vẫn còn.">
+          <button
+            type="button"
+            class="cell tap action"
+            disabled={saving}
+            onClick={() => {
+              if (!discardOk()) return;
+              close.current();
+              onFinish(task);
+            }}
+          >
+            Xong hẳn, không lặp nữa
+          </button>
+        </Group>
+      )}
 
       <Group>
         <SelectCell

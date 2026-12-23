@@ -1,6 +1,6 @@
 import { Component } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
-import { PRIORITY, formatDue, formatTime, describeRepeat, isOverdue, lateAfter } from './format.js';
+import { PRIORITY, formatDate, formatDue, formatTime, describeRepeat, isOverdue, lateAfter } from './format.js';
 import { Clock, Flame, Repeat, Tick, Trash } from './icons.jsx';
 import { EASE, reducedMotion } from './motion.js';
 
@@ -104,7 +104,9 @@ function Row({ task: t, checked, timeOnly, now, busy, actions }) {
   const recurring = !!t.repeatUnit;
   const prio = PRIORITY[t.priority || 0];
   const tags = t.tags || [];
-  const showDue = t.dueAt != null && !(timeOnly && t.allDay); // the heading already says it all
+  const ended = t.done && recurring; // for good, so its next period no longer matters
+  // With `timeOnly` the heading already says all there is to an all-day deadline.
+  const showDue = t.dueAt != null && !ended && !(timeOnly && t.allDay);
   const hasMeta = showDue || recurring || t.streak >= 2 || tags.length > 0 || t._pending;
   return (
     <li class={`row ${checked ? 'done' : ''}`} data-flip={`t${t.id}`} ref={swipe.row}>
@@ -147,6 +149,7 @@ function Row({ task: t, checked, timeOnly, now, busy, actions }) {
                   {timeOnly ? formatTime(t.dueAt) : formatDue(t.dueAt, t.allDay)}
                 </span>
               )}
+              {ended && t.doneAt != null && <span>Kết thúc {formatDate(t.doneAt, true)}</span>}
               {recurring && (
                 <span>
                   <Repeat size={14} />

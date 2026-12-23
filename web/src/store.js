@@ -259,6 +259,15 @@ export function useTaskStore({ onUnauthorized, onError }) {
       );
     },
 
+    /** Ends a repeating task for good. Undone like the tick of a one-off task. */
+    finish(task) {
+      task = real(task);
+      const body = { done: true, finish: true, dueAt: task.dueAt };
+      return perform({ type: 'toggle', taskId: task.id, body }, (list) =>
+        list.map((t) => (t.id === task.id ? pending({ ...t, done: true, doneAt: Date.now() }) : t)),
+      );
+    },
+
     remove(task) {
       task = real(task);
       return perform({ type: 'delete', taskId: task.id }, (list) => list.filter((t) => t.id !== task.id));

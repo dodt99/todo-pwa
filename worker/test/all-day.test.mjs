@@ -47,6 +47,12 @@ test('an all-day task notifies at 9:00 on the day before and on the day', async 
   assert.deepEqual(await s.cron(SUN + 9 * HOUR), [], 'only once');
 });
 
+test('a finished repeating task sends no more notifications', async (t) => {
+  const s = await withTask(t, SUN - 4 * DAY, { ...EVERY_SUNDAY, remindBefore: 1440 });
+  await s.post('toggle', { done: true, finish: true, dueAt: SUN });
+  assert.deepEqual([...(await s.cron(SUN - DAY)), ...(await s.cron(SUN))], []);
+});
+
 test('ticked early or on the day itself, the task moves to the next week and stays all-day', async (t) => {
   const s = await withTask(t, SUN - 4 * DAY, EVERY_SUNDAY);
   let r = await s.post('toggle', { done: true, dueAt: SUN });

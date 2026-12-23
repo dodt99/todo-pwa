@@ -18,7 +18,8 @@
 
 **Việc định kỳ**
 - Lặp theo ngày / tuần / tháng, mỗi N kỳ, hoặc **theo thứ trong tuần** (vd T2, T4, T6)
-- Lặp mãi, không có ngày kết thúc; form chỉ hỏi **kỳ tới** là ngày nào (chọn thứ thì tự nhảy đến thứ đó gần nhất)
+- Lặp đến khi bạn mở việc và bấm **Xong hẳn, không lặp nữa**; việc sang trang **Việc đã xong**, bỏ đánh dấu thì lặp tiếp
+- Form chỉ hỏi **kỳ tới** là ngày nào (chọn thứ thì tự nhảy đến thứ đó gần nhất)
 - Đánh xong thì tự chuyển sang kỳ kế tiếp; lặp theo tháng giữ đúng ngày gốc (31/01 → 28/02 → 31/03)
 - **Lịch sử** các lần đã làm và **chuỗi** số kỳ liên tiếp không bỏ lỡ; trang **Việc đã xong** có các lần làm gần đây
 

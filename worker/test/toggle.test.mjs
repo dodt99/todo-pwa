@@ -80,6 +80,22 @@ test('a device clock that runs ahead cannot complete things in the future', asyn
   assert.ok(r.task.doneAt <= Date.now());
 });
 
+test('finishing a recurring task ends it, and reopening brings it back as it was', async () => {
+  const s = await withTask({ repeatUnit: 'day' });
+  await s.toggle({ done: true, dueAt: s.due });
+  const end = { done: true, finish: true, dueAt: s.due }; // from a device that has not seen the tick
+  let r = await s.toggle(end);
+  assert.deepEqual([r.status, r.unchanged, r.recurring], [200, false, false]);
+  assert.deepEqual([r.task.done, r.task.dueAt, r.task.repeatUnit], [true, s.due + DAY, 'day']);
+  assert.equal((await s.toggle(end)).unchanged, true, 'already ended on another device');
+  assert.equal((await s.toggle({ done: true, dueAt: s.due + DAY })).unchanged, true, 'no more periods to tick');
+  assert.equal((await s.completions()).length, 1, 'only real ticks count');
+
+  r = await s.toggle({ done: false, dueAt: s.due + DAY });
+  assert.deepEqual([r.task.done, r.task.dueAt, r.task.streak], [false, s.due + DAY, 1]);
+  assert.equal((await s.toggle({ done: true, dueAt: s.due + DAY })).task.dueAt, s.due + 2 * DAY, 'and it repeats again');
+});
+
 test('older clients that send no body still toggle and undo', async () => {
   const s = await withTask({ repeatUnit: 'day' });
   assert.equal((await s.toggle()).task.dueAt, s.due + DAY);

@@ -135,10 +135,11 @@ export async function completionState(db, row, seenDue) {
 
 /**
  * Marks a task complete. Recurring tasks record a completion and move to the next period;
- * others become done. Shared by the app and the notification "Xong" button.
+ * others become done, and so do recurring ones with `finish`, which ends the repeating for good.
+ * Shared by the app and the notification "Xong" button.
  */
-export async function completeTask(db, row, tz, now = Date.now()) {
-  if (row.repeat_unit && row.due_at != null) {
+export async function completeTask(db, row, tz, now = Date.now(), { finish = false } = {}) {
+  if (row.repeat_unit && row.due_at != null && !finish) {
     const next = nextDue(row.due_at, ruleOf(row), now, tz);
     const [, updated] = await db.batch([
       db
@@ -275,24 +276,27 @@ export async function taskRoutes(request, env, user, path, method) {
   if (action === 'toggle' && method === 'POST') {
     // `done` is the wanted result and `dueAt` the deadline the device was showing, so a device with
     // old data cannot undo or skip what another one did. `at` is when an offline change was made.
+    // `finish` ends a recurring task whatever its current period, instead of moving it to the next.
     // Older clients send no body and just flip the task.
     const b = (await request.json().catch(() => null)) ?? {};
     const explicit = typeof b.done === 'boolean';
     const done = explicit ? b.done : !current.done;
     const at = Number.isFinite(b.at) ? Math.min(b.at, now) : now;
-    const state = done && explicit ? await completionState(db, current, b.dueAt) : 'open';
+    const finish = done && b.finish === true;
+    const seenDue = finish ? current.due_at : b.dueAt;
+    const state = done && explicit ? await completionState(db, current, seenDue) : 'open';
     if (state === 'moved') throw new HttpError(409, 'Việc này đã đổi hạn trên máy khác');
     const unchanged = done ? state === 'done' : !current.done;
     let row = current;
     if (!unchanged) {
       row = done
-        ? await completeTask(db, current, tz, at)
+        ? await completeTask(db, current, tz, at, { finish })
         : await db
             .prepare('UPDATE tasks SET done = 0, done_at = NULL, updated_at = ? WHERE id = ? RETURNING *')
             .bind(now, id)
             .first();
     }
-    return json({ task: await present(db, row, tz, now), recurring: done && !!current.repeat_unit, unchanged });
+    return json({ task: await present(db, row, tz, now), recurring: done && !finish && !!current.repeat_unit, unchanged });
   }
 
   if (action === 'undo-complete' && method === 'POST') {

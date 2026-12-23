@@ -117,10 +117,11 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
     }
   };
 
+  const doneElsewhere = 'Việc này đã được đánh xong trên máy khác';
   const toggle = (t) =>
     withBusy(t.id, async () => {
       const recurring = !t.done && !!t.repeatUnit && t.dueAt != null;
-      const elsewhere = `Việc này đã được ${t.done ? 'mở lại' : 'đánh xong'} trên máy khác`;
+      const elsewhere = t.done ? 'Việc này đã được mở lại trên máy khác' : doneElsewhere;
       setTicked((m) => new Map(m).set(t.id, t));
       const [r] = await Promise.all([store.toggle(t), wait(TICK_MS)]).finally(() =>
         setTicked((m) => {
@@ -134,6 +135,17 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
       showToast(text, async () => {
         const u = await store.undoToggle(t, recurring, r.opId);
         if (u.unchanged) showToast(elsewhere);
+      });
+    });
+
+  /** Ends a repeating task: it goes to the finished ones instead of on to its next period. */
+  const finish = (t) =>
+    withBusy(t.id, async () => {
+      const r = await store.finish(t);
+      if (r.unchanged) return showToast(doneElsewhere);
+      showToast('Đã xong hẳn, không lặp nữa', async () => {
+        const u = await store.undoToggle(t, false, r.opId);
+        if (u.unchanged) showToast('Việc này đã được mở lại trên máy khác');
       });
     });
 
@@ -423,6 +435,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
           allTags={allTags}
           saveError={error}
           onSave={save}
+          onFinish={finish}
           onDelete={remove}
           onClose={() => setEditing(null)}
         />

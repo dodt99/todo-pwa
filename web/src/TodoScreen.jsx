@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from './api.js';
 import { useTaskStore } from './store.js';
-import { fold, formatDate, groupTasks } from './format.js';
+import { fold, formatDate, groupTasks, isOverdue, lateAfter } from './format.js';
 import { wait } from './motion.js';
 import { Back, Close, Search, Sort, Spinner, Tick } from './icons.jsx';
 import { MotionList } from './MotionList.jsx';
@@ -203,7 +203,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
     (!activeTag || (t.tags || []).some((x) => x.toLowerCase() === activeTag.toLowerCase())) &&
     (!q || fold(`${t.title} ${t.notes} ${(t.tags || []).join(' ')}`).includes(q));
 
-  const byDue = (a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity);
+  const byDue = (a, b) => (lateAfter(a) ?? Infinity) - (lateAfter(b) ?? Infinity);
   const shown = inView
     .filter(matches)
     .sort((a, b) => {
@@ -215,7 +215,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
 
   const doneCount = tasks.filter((t) => t.done).length;
   const openCount = tasks.length - doneCount;
-  const overdueCount = tasks.filter((t) => !t.done && t.dueAt != null && t.dueAt < now).length;
+  const overdueCount = tasks.filter((t) => isOverdue(t, now)).length;
 
   const groups = view === 'open' ? groupTasks(shown, sortBy, now) : [{ key: 'done', tasks: shown }];
   const plain = groups.length === 1 && (groups[0].key === 'none' || groups[0].key === 'done'); // needs no heading
@@ -371,7 +371,7 @@ export function TodoScreen({ user, onLogout, onSignedOut }) {
                           <div class="title">{c.title}</div>
                           <div class="meta">
                             <span>Xong {formatDate(c.completedAt)}</span>
-                            <span>Kỳ {formatDate(c.dueAt)}</span>
+                            <span>Kỳ {formatDate(c.dueAt, c.allDay)}</span>
                           </div>
                         </div>
                       </div>

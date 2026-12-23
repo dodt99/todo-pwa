@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { step, nextDue, streak } from '../../shared/recurrence.js';
+import { step, nextDue, streak, deadline } from '../../shared/recurrence.js';
 
 const DAY = 864e5;
 const iso = (t) => new Date(t).toISOString().slice(0, 16);
@@ -60,4 +60,28 @@ test('streak counts periods done without a gap', () => {
   // Current period missed entirely: next occurrence already passed.
   assert.equal(streak(8 * DAY, rule, [7 * DAY], now), 0);
   assert.equal(streak(11 * DAY, rule, [], now), 0);
+});
+
+test('all-day periods last until midnight', () => {
+  const TZ = 420;
+  const HOUR = 3600e3;
+  const daily = { unit: 'day', every: 1, allDay: true };
+  assert.equal(deadline(MON, true, TZ), MON + 15 * HOUR); // 09:00 -> 24:00
+  assert.equal(deadline(MON, false, TZ), MON);
+
+  // Monday's work done on Tuesday at noon: Tuesday can still be done, though 09:00 has passed.
+  assert.equal(nextDue(MON, daily, MON + DAY + 3 * HOUR, TZ), MON + DAY);
+  assert.equal(nextDue(MON, { ...daily, allDay: false }, MON + DAY + 3 * HOUR, TZ), MON + 2 * DAY);
+  assert.equal(nextDue(MON, daily, MON + DAY + 15 * HOUR, TZ), MON + 2 * DAY, 'Tuesday is over');
+  // Every Sunday, done early (Thursday) or late that evening: the Sunday after.
+  const sundays = { unit: 'week', every: 1, days: bits(0), allDay: true };
+  const sunday = MON + 6 * DAY;
+  assert.equal(nextDue(sunday, sundays, MON + 3 * DAY, TZ), sunday + 7 * DAY);
+  assert.equal(nextDue(sunday, sundays, sunday + 14 * HOUR, TZ), sunday + 7 * DAY);
+
+  // The streak survives until the next day is over, and removing the time from the task.
+  const at18 = (day) => day + 9 * HOUR;
+  const dues = [MON - DAY, at18(MON - 2 * DAY), at18(MON - 3 * DAY)];
+  assert.equal(streak(MON, daily, dues, MON + DAY + 14 * HOUR, TZ), 3);
+  assert.equal(streak(MON, daily, dues, MON + DAY + 15 * HOUR, TZ), 0);
 });

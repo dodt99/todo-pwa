@@ -1,6 +1,7 @@
 // Recurrence rules, shared by the Worker (source of truth) and the web app (offline preview).
-// A rule is { unit: 'day'|'week'|'month', every: N, anchorDay?: 1-31, days?: bitmask }.
+// A rule is { unit: 'day'|'week'|'month', every: N, anchorDay?: 1-31, days?: bitmask, allDay?: bool }.
 // `days` (weekly only) has bit d set for JS weekday d (0 = Sunday … 6 = Saturday).
+// `allDay`: due times only name a day (at the hour its notification goes out), which lasts until midnight.
 // `tz` is the user's offset in minutes east of UTC; it decides what "day" and "week" mean.
 
 const DAY = 24 * 3600 * 1000;
@@ -15,6 +16,16 @@ export function localDay(ms, tz = 0) {
 /** JS weekday (0 = Sunday) of `ms` in the given timezone. */
 export function localWeekday(ms, tz = 0) {
   return new Date(ms + tz * 60000).getUTCDay();
+}
+
+/** Number of the local calendar day `ms` falls on; equal for two times on the same day. */
+export function dayNumber(ms, tz = 0) {
+  return Math.floor((ms + tz * 60000) / DAY);
+}
+
+/** When a deadline runs out: at its due time, or at the end of that day for an all-day one. */
+export function deadline(dueAt, allDay, tz = 0) {
+  return allDay ? (dayNumber(dueAt, tz) + 1) * DAY - tz * 60000 : dueAt;
 }
 
 function stepWeekdays(dueAt, n, tz, mask) {
@@ -58,11 +69,11 @@ export function step(dueAt, rule, tz = 0) {
   throw new Error(`bad repeat unit ${rule.unit}`);
 }
 
-/** First occurrence strictly after `now` (skips missed periods), at least one step ahead of dueAt. */
+/** First occurrence that has not run out at `now` (skips missed periods), at least one step ahead of dueAt. */
 export function nextDue(dueAt, rule, now = Date.now(), tz = 0) {
   let next = step(dueAt, rule, tz);
   let guard = 0;
-  while (next <= now && guard++ < 10000) next = step(next, rule, tz);
+  while (deadline(next, rule.allDay, tz) <= now && guard++ < 10000) next = step(next, rule, tz);
   return next;
 }
 
@@ -74,11 +85,13 @@ export function nextDue(dueAt, rule, now = Date.now(), tz = 0) {
  */
 export function streak(dueAt, rule, completedDues, now = Date.now(), tz = 0) {
   if (!rule?.unit || dueAt == null || completedDues.length === 0) return 0;
-  if (step(dueAt, rule, tz) <= now) return 0;
+  if (deadline(step(dueAt, rule, tz), rule.allDay, tz) <= now) return 0;
+  // By day for all-day tasks, so periods from before the time was removed still count.
+  const same = (a, b) => (rule.allDay ? dayNumber(a, tz) === dayNumber(b, tz) : a === b);
   let count = 0;
   let expect = dueAt;
   for (const d of completedDues) {
-    if (step(d, rule, tz) !== expect) break;
+    if (!same(step(d, rule, tz), expect)) break;
     count++;
     expect = d;
   }

@@ -7,11 +7,14 @@ import {
   WEEKDAY_NAME,
   PRIORITY,
   REMIND_OPTIONS,
+  ALL_DAY_REMIND_OPTIONS,
+  ALL_DAY_TIME,
   toInputValue,
   tzOffset,
   defaultDue,
   formatDate,
   formatDue,
+  lateAfter,
 } from './format.js';
 import { Close, Flame } from './icons.jsx';
 import { Sheet } from './Sheet.jsx';
@@ -30,7 +33,11 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
   const [title, setTitle] = useState(task.title || '');
   const [notes, setNotes] = useState(task.notes || '');
   const [hasDue, setHasDue] = useState(task.dueAt != null);
-  const [due, setDue] = useState(() => toInputValue(task.dueAt ?? defaultDue()));
+  // Only the day matters unless a time is wanted; tasks that already have one keep it.
+  const [allDay, setAllDay] = useState(task.dueAt == null || !!task.allDay);
+  const [initialDate, initialTime] = toInputValue(task.dueAt ?? defaultDue()).split('T');
+  const [date, setDate] = useState(initialDate);
+  const [time, setTime] = useState(initialTime);
   const [repeatUnit, setRepeatUnit] = useState(task.repeatUnit || '');
   const [repeatEvery, setRepeatEvery] = useState(task.repeatEvery || 1);
   const [repeatDays, setRepeatDays] = useState(task.repeatDays || 0);
@@ -61,6 +68,11 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
     el.style.height = `${el.scrollHeight}px`;
   }, [notes]);
 
+  const due = new Date(`${date}T${allDay ? ALL_DAY_TIME : time}`).getTime();
+  // "1 giờ trước" and the like mean nothing without a time; they come back when it is switched on again.
+  const remindOptions = allDay ? ALL_DAY_REMIND_OPTIONS : REMIND_OPTIONS;
+  const remindValue = remindOptions.some(([v]) => v === remind) ? remind : allDay ? '0' : remind;
+
   const toggleDay = (d) => setRepeatDays((m) => m ^ (1 << d));
 
   const changeHasDue = (on) => {
@@ -72,7 +84,7 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
     setRepeatUnit(unit);
     if (unit) setHasDue(true);
     // Start the weekday picker on the due date's weekday.
-    if (unit === 'week' && !repeatDays) setRepeatDays(1 << localWeekday(new Date(due).getTime(), tzOffset()));
+    if (unit === 'week' && !repeatDays) setRepeatDays(1 << localWeekday(due, tzOffset()));
   };
 
   const addTag = (raw) => {
@@ -86,11 +98,12 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
     return {
       title,
       notes,
-      dueAt: hasDue ? new Date(due).getTime() : null,
+      dueAt: hasDue ? due : null,
+      allDay: hasDue && allDay,
       repeatUnit: repeatUnit || null,
       repeatEvery: Number(repeatEvery) || 1,
       repeatDays: repeatUnit === 'week' && repeatDays ? repeatDays : null,
-      remindBefore: hasDue && remind !== '' ? Number(remind) : null,
+      remindBefore: hasDue && remindValue !== '' ? Number(remindValue) : null,
       priority: Number(priority),
       tags: pendingTag ? [...tags, pendingTag] : tags,
     };
@@ -108,7 +121,7 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
   };
 
   const suggestions = allTags.filter((t) => !tags.some((x) => x.toLowerCase() === t.toLowerCase()));
-  const willNotify = hasDue && (remind !== '' || !!repeatUnit);
+  const willNotify = hasDue && (remindValue !== '' || !!repeatUnit);
 
   return (
     <Sheet
@@ -172,21 +185,33 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
       >
         <SwitchCell
           label="Hạn"
-          detail={hasDue && formatDue(new Date(due).getTime())}
+          detail={hasDue && formatDue(due, allDay)}
           checked={hasDue}
           onChange={changeHasDue}
         />
         <Reveal open={hasDue}>
           <div class="cell">
             <input
-              type="datetime-local"
+              type="date"
               class="datetime"
-              aria-label="Ngày giờ hạn"
-              value={due}
-              onInput={(e) => (e.target.value ? setDue(e.target.value) : changeHasDue(false))}
+              aria-label="Ngày hạn"
+              value={date}
+              onInput={(e) => (e.target.value ? setDate(e.target.value) : changeHasDue(false))}
             />
           </div>
-          <SelectCell label="Nhắc" value={remind} options={REMIND_OPTIONS} onChange={setRemind} />
+          <SwitchCell label="Giờ" detail={allDay && 'Cả ngày'} checked={!allDay} onChange={(on) => setAllDay(!on)} />
+          <Reveal open={!allDay}>
+            <div class="cell">
+              <input
+                type="time"
+                class="datetime"
+                aria-label="Giờ hạn"
+                value={time}
+                onInput={(e) => (e.target.value ? setTime(e.target.value) : setAllDay(true))}
+              />
+            </div>
+          </Reveal>
+          <SelectCell label="Nhắc" value={remindValue} options={remindOptions} onChange={setRemind} />
         </Reveal>
         <SelectCell label="Lặp lại" value={repeatUnit} options={REPEAT_OPTIONS} onChange={changeUnit} />
         <Reveal open={!!repeatUnit}>
@@ -286,9 +311,9 @@ export function TaskForm({ task, userId, allTags, saveError, onSave, onDelete, o
           </div>
           {history.completions.slice(0, 10).map((c) => (
             <div class="cell past">
-              <span class="cell-label">Kỳ {formatDate(c.dueAt)}</span>
-              <span class={`cell-value ${c.completedAt > c.dueAt ? 'late' : ''}`}>
-                {c.completedAt > c.dueAt ? 'Trễ, xong' : 'Xong'} {formatDate(c.completedAt)}
+              <span class="cell-label">Kỳ {formatDate(c.dueAt, c.allDay)}</span>
+              <span class={`cell-value ${c.completedAt > lateAfter(c) ? 'late' : ''}`}>
+                {c.completedAt > lateAfter(c) ? 'Trễ, xong' : 'Xong'} {formatDate(c.completedAt)}
               </span>
             </div>
           ))}

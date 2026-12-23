@@ -1,10 +1,16 @@
 import { HttpError, json, readJson, userTz } from './http.js';
-import { nextDue, localDay, streak } from '../../shared/recurrence.js';
+import { nextDue, localDay, dayNumber, streak } from '../../shared/recurrence.js';
 
 const UNITS = new Set(['day', 'week', 'month']);
 const HISTORY_WINDOW = 400 * 24 * 3600 * 1000;
 
-export const ruleOf = (r) => ({ unit: r.repeat_unit, every: r.repeat_every, anchorDay: r.anchor_day, days: r.repeat_days });
+export const ruleOf = (r) => ({
+  unit: r.repeat_unit,
+  every: r.repeat_every,
+  anchorDay: r.anchor_day,
+  days: r.repeat_days,
+  allDay: !!r.all_day,
+});
 
 function parseTags(text) {
   try {
@@ -22,6 +28,7 @@ export function rowToTask(r, streakCount = 0) {
     title: r.title,
     notes: r.notes,
     dueAt: r.due_at,
+    allDay: !!r.all_day,
     done: !!r.done,
     doneAt: r.done_at,
     repeatUnit: r.repeat_unit,
@@ -61,6 +68,7 @@ function taskInput(b) {
   const notes = String(b.notes ?? '').slice(0, 2000);
   const dueAt = b.dueAt == null || b.dueAt === '' ? null : Number(b.dueAt);
   if (dueAt !== null && !Number.isFinite(dueAt)) throw new HttpError(400, 'Hạn không hợp lệ');
+  const allDay = dueAt !== null && !!b.allDay;
   const repeatUnit = b.repeatUnit || null;
   if (repeatUnit && !UNITS.has(repeatUnit)) throw new HttpError(400, 'Chu kỳ không hợp lệ');
   if (repeatUnit && dueAt === null) throw new HttpError(400, 'Việc định kỳ cần có hạn');
@@ -71,11 +79,20 @@ function taskInput(b) {
     b.remindBefore == null || b.remindBefore === '' ? null : Math.min(43200, Math.max(0, parseInt(b.remindBefore, 10) || 0));
   const priority = Math.min(2, Math.max(0, parseInt(b.priority ?? 0, 10) || 0));
   const tags = cleanTags(b.tags);
-  return { title, notes, dueAt, repeatUnit, repeatEvery, repeatDays, remindBefore, priority, tags };
+  return { title, notes, dueAt, allDay, repeatUnit, repeatEvery, repeatDays, remindBefore, priority, tags };
 }
 
 /** Day of month to keep for monthly tasks, in the user's timezone. */
 const anchorFor = (t, tz) => (t.repeatUnit === 'month' && t.dueAt != null ? localDay(t.dueAt, tz) : null);
+
+/**
+ * [reminded_for, notified_for] for a task that just got this deadline. An all-day task notifies at a
+ * fixed hour; when that has already gone by (e.g. added at noon for today) it must not ping right away.
+ */
+function skipPassed(dueAt, allDay, remindBefore, now) {
+  if (!allDay) return [null, null];
+  return [remindBefore != null && dueAt - remindBefore * 60000 <= now ? dueAt : null, dueAt <= now ? dueAt : null];
+}
 
 async function ownTask(db, userId, id, { deleted = false } = {}) {
   const row = await db
@@ -125,14 +142,16 @@ export async function completeTask(db, row, tz, now = Date.now()) {
     const next = nextDue(row.due_at, ruleOf(row), now, tz);
     const [, updated] = await db.batch([
       db
-        .prepare('INSERT INTO completions (task_id, user_id, due_at, completed_at, prev_done_at) VALUES (?, ?, ?, ?, ?)')
-        .bind(row.id, row.user_id, row.due_at, now, row.done_at),
+        .prepare(
+          'INSERT INTO completions (task_id, user_id, due_at, all_day, completed_at, prev_done_at) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .bind(row.id, row.user_id, row.due_at, row.all_day, now, row.done_at),
       db
         .prepare(
-          `UPDATE tasks SET due_at = ?, done_at = ?, reminded_for = NULL, notified_for = NULL, snoozed_until = NULL,
+          `UPDATE tasks SET due_at = ?, done_at = ?, reminded_for = ?, notified_for = ?, snoozed_until = NULL,
              updated_at = ? WHERE id = ? RETURNING *`,
         )
-        .bind(next, now, now, row.id),
+        .bind(next, now, ...skipPassed(next, row.all_day, row.remind_before, now), now, row.id),
     ]);
     return updated.results[0];
   }
@@ -188,9 +207,9 @@ export async function taskRoutes(request, env, user, path, method) {
     }
     const row = await db
       .prepare(
-        `INSERT INTO tasks (user_id, client_id, title, notes, due_at, repeat_unit, repeat_every, repeat_days,
-           remind_before, priority, tags, anchor_day, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+        `INSERT INTO tasks (user_id, client_id, title, notes, due_at, all_day, repeat_unit, repeat_every, repeat_days,
+           remind_before, priority, tags, anchor_day, reminded_for, notified_for, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       )
       .bind(
         user.id,
@@ -198,6 +217,7 @@ export async function taskRoutes(request, env, user, path, method) {
         t.title,
         t.notes,
         t.dueAt,
+        Number(t.allDay),
         t.repeatUnit,
         t.repeatEvery,
         t.repeatDays,
@@ -205,6 +225,7 @@ export async function taskRoutes(request, env, user, path, method) {
         t.priority,
         JSON.stringify(t.tags),
         anchorFor(t, tz),
+        ...skipPassed(t.dueAt, t.allDay, t.remindBefore, now),
         now,
         now,
       )
@@ -215,7 +236,7 @@ export async function taskRoutes(request, env, user, path, method) {
   if (path === '/api/completions' && method === 'GET') {
     const { results } = await db
       .prepare(
-        `SELECT c.id, c.task_id, c.due_at, c.completed_at, t.title FROM completions c
+        `SELECT c.id, c.task_id, c.due_at, c.all_day, c.completed_at, t.title FROM completions c
          JOIN tasks t ON t.id = c.task_id
          WHERE c.user_id = ? AND t.deleted_at IS NULL ORDER BY c.id DESC LIMIT 50`,
       )
@@ -227,6 +248,7 @@ export async function taskRoutes(request, env, user, path, method) {
         taskId: c.task_id,
         title: c.title,
         dueAt: c.due_at,
+        allDay: !!c.all_day,
         completedAt: c.completed_at,
       })),
     });
@@ -288,13 +310,13 @@ export async function taskRoutes(request, env, user, path, method) {
       db.prepare('DELETE FROM completions WHERE id = ?').bind(c.id),
       db
         .prepare(
-          `UPDATE tasks SET due_at = ?1, done_at = ?2,
+          `UPDATE tasks SET due_at = ?1, all_day = ?5, done_at = ?2,
              reminded_for = CASE WHEN remind_before IS NOT NULL AND ?1 - remind_before * 60000 <= ?3 THEN ?1 END,
              notified_for = CASE WHEN ?1 <= ?3 THEN ?1 END,
              updated_at = ?3
            WHERE id = ?4 RETURNING *`,
         )
-        .bind(c.due_at, c.prev_done_at, now, id),
+        .bind(c.due_at, c.prev_done_at, now, id, c.all_day),
     ]);
     return json({ task: await present(db, updated.results[0], tz, now) });
   }
@@ -302,7 +324,7 @@ export async function taskRoutes(request, env, user, path, method) {
   if (action === 'history' && method === 'GET') {
     const [{ results }, total] = await db.batch([
       db
-        .prepare('SELECT due_at, completed_at FROM completions WHERE task_id = ? ORDER BY id DESC LIMIT 30')
+        .prepare('SELECT due_at, all_day, completed_at FROM completions WHERE task_id = ? ORDER BY id DESC LIMIT 30')
         .bind(id),
       db.prepare('SELECT COUNT(*) AS n FROM completions WHERE task_id = ?').bind(id),
     ]);
@@ -310,21 +332,30 @@ export async function taskRoutes(request, env, user, path, method) {
     return json({
       total: total.results[0].n,
       streak: task.streak,
-      completions: results.map((c) => ({ dueAt: c.due_at, completedAt: c.completed_at })),
+      completions: results.map((c) => ({ dueAt: c.due_at, allDay: !!c.all_day, completedAt: c.completed_at })),
     });
   }
 
   if (action === '' && method === 'PUT') {
-    const t = taskInput(await readJson(request));
-    const dueChanged = t.dueAt !== current.due_at || t.remindBefore !== current.remind_before;
-    // Keep the original day of month unless the schedule itself was changed.
+    const b = await readJson(request);
+    // Older clients do not know about all-day deadlines and send none of it back.
+    b.allDay ??= !!current.all_day && b.dueAt === current.due_at;
+    const t = taskInput(b);
+    const dueChanged =
+      t.dueAt !== current.due_at || t.allDay !== !!current.all_day || t.remindBefore !== current.remind_before;
+    const [remindedFor, notifiedFor] = dueChanged
+      ? skipPassed(t.dueAt, t.allDay, t.remindBefore, now)
+      : [current.reminded_for, current.notified_for];
+    const sameDay =
+      t.dueAt != null && current.due_at != null && dayNumber(t.dueAt, tz) === dayNumber(current.due_at, tz);
+    // Keep the original day of month unless the task was moved to another day or repeats differently.
     const anchor =
-      t.dueAt === current.due_at && t.repeatUnit === current.repeat_unit
+      sameDay && t.repeatUnit === current.repeat_unit
         ? (current.anchor_day ?? anchorFor(t, tz))
         : anchorFor(t, tz);
     const row = await db
       .prepare(
-        `UPDATE tasks SET title = ?, notes = ?, due_at = ?, repeat_unit = ?, repeat_every = ?, repeat_days = ?,
+        `UPDATE tasks SET title = ?, notes = ?, due_at = ?, all_day = ?, repeat_unit = ?, repeat_every = ?, repeat_days = ?,
            remind_before = ?, priority = ?, tags = ?, anchor_day = ?, reminded_for = ?, notified_for = ?,
            snoozed_until = ?, updated_at = ?
          WHERE id = ? RETURNING *`,
@@ -333,6 +364,7 @@ export async function taskRoutes(request, env, user, path, method) {
         t.title,
         t.notes,
         t.dueAt,
+        Number(t.allDay),
         t.repeatUnit,
         t.repeatEvery,
         t.repeatDays,
@@ -340,8 +372,8 @@ export async function taskRoutes(request, env, user, path, method) {
         t.priority,
         JSON.stringify(t.tags),
         anchor,
-        dueChanged ? null : current.reminded_for,
-        dueChanged ? null : current.notified_for,
+        remindedFor,
+        notifiedFor,
         dueChanged ? null : current.snoozed_until,
         now,
         id,

@@ -47,7 +47,13 @@ function send(op) {
   }
 }
 
-const ruleOf = (t) => ({ unit: t.repeatUnit, every: t.repeatEvery, anchorDay: t.anchorDay, days: t.repeatDays });
+const ruleOf = (t) => ({
+  unit: t.repeatUnit,
+  every: t.repeatEvery,
+  anchorDay: t.anchorDay,
+  days: t.repeatDays,
+  allDay: t.allDay,
+});
 
 export function useTaskStore({ onUnauthorized, onError }) {
   const [tasks, setTasksState] = useState(() => load(TASKS_KEY, []));

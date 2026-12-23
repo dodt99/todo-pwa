@@ -18,11 +18,12 @@
 
 **Việc định kỳ**
 - Lặp theo ngày / tuần / tháng, mỗi N kỳ, hoặc **theo thứ trong tuần** (vd T2, T4, T6)
-- Đánh xong thì hạn tự chuyển sang kỳ kế tiếp; lặp theo tháng giữ đúng ngày gốc (31/01 → 28/02 → 31/03)
+- Lặp mãi, không có ngày kết thúc; form chỉ hỏi **kỳ tới** là ngày nào (chọn thứ thì tự nhảy đến thứ đó gần nhất)
+- Đánh xong thì tự chuyển sang kỳ kế tiếp; lặp theo tháng giữ đúng ngày gốc (31/01 → 28/02 → 31/03)
 - **Lịch sử** các lần đã làm và **chuỗi** số kỳ liên tiếp không bỏ lỡ; trang **Việc đã xong** có các lần làm gần đây
 
 **Thông báo đẩy** (cron mỗi 5 phút, nên có thể trễ tối đa ~5 phút)
-- **Sắp hết hạn**: mỗi việc chọn nhắc đúng giờ / 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày trước
+- **Sắp hết hạn** / **Sắp đến kỳ**: mỗi việc chọn nhắc đúng giờ / 5 phút / 15 phút / 1 giờ / 3 giờ / 1 ngày trước
 - Hạn cả ngày báo lúc **9:00 sáng**, trong ngày hoặc hôm trước. Đã qua 9:00 lúc tạo thì không báo bù
 - **Đến hạn**: việc định kỳ luôn báo; việc thường báo nếu có bật nhắc
 - Dịch vụ push lỗi tạm thời thì tự gửi lại, tối đa 30 phút

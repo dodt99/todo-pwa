@@ -52,6 +52,13 @@ export function defaultDue(now = new Date()) {
 export const lateAfter = (t) => (t.dueAt == null ? null : deadline(t.dueAt, t.allDay, tzOffset()));
 export const isOverdue = (t, now) => !t.done && t.dueAt != null && lateAfter(t) < now;
 
+/** `date` ("2026-12-23") itself, or the first day after it whose weekday is in the bitmask. */
+export function firstOnWeekdays(date, mask) {
+  const d = new Date(date); // midnight UTC
+  for (let k = 0; k < 7 && !(mask & (1 << d.getUTCDay())); k++) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
 const startOfDay = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
 /** Calendar days from today to `ms`: 0 = today, 1 = tomorrow, -1 = yesterday. */
 const daysFromNow = (ms) => Math.round((startOfDay(new Date(ms)) - startOfDay(new Date())) / 864e5);

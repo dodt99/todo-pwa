@@ -41,7 +41,7 @@ test('an all-day task notifies at 9:00 on the day before and on the day', async 
   const s = await withTask(t, SUN - 4 * DAY, { ...EVERY_SUNDAY, remindBefore: 1440 });
   assert.equal(s.task.allDay, true);
   assert.deepEqual(await s.cron(SUN - DAY - 5 * MIN), []);
-  assert.deepEqual(await s.cron(SUN - DAY), [['⏰ Sắp hết hạn', 'Hút bụi — hạn CN 27/12']]);
+  assert.deepEqual(await s.cron(SUN - DAY), [['⏰ Sắp đến kỳ', 'Hút bụi — CN 27/12']]);
   assert.deepEqual(await s.cron(SUN - 5 * MIN), []);
   assert.deepEqual(await s.cron(SUN), [['🔁 Đến lúc làm việc định kỳ', 'Hút bụi']]);
   assert.deepEqual(await s.cron(SUN + 9 * HOUR), [], 'only once');

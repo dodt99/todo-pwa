@@ -21,11 +21,14 @@ export function Reveal({ open, children }) {
 }
 
 /** Shows the chosen option as plain text; tapping anywhere on the row opens the system picker. */
-export function SelectCell({ label, value, options, onChange }) {
+export function SelectCell({ label, detail, value, options, onChange }) {
   const current = options.find(([v]) => String(v) === String(value));
   return (
     <label class="cell tap">
-      <span class="cell-label">{label}</span>
+      <span class="cell-label">
+        {label}
+        {detail && <small>{detail}</small>}
+      </span>
       <span class="cell-value" aria-hidden="true">
         {current?.[1]}
         <UpDown size={16} />
@@ -35,6 +38,33 @@ export function SelectCell({ label, value, options, onChange }) {
           <option value={v}>{l}</option>
         ))}
       </select>
+    </label>
+  );
+}
+
+/** Shows a day as `text`; tapping anywhere on the row opens the system date picker. */
+export function DateCell({ label, text, value, onChange }) {
+  return (
+    <label class="cell tap">
+      <span class="cell-label">{label}</span>
+      <span class="cell-value" aria-hidden="true">
+        {text}
+        <UpDown size={16} />
+      </span>
+      <input
+        type="date"
+        value={value}
+        aria-label={`${label}: ${text}`}
+        onInput={(e) => e.target.value && onChange(e.target.value)}
+        onClick={(e) => {
+          if (e.pointerType !== 'mouse') return;
+          try {
+            e.target.showPicker(); // with a mouse, only the (invisible) icon opens it by itself
+          } catch {
+            // not supported: the field can still be typed in
+          }
+        }}
+      />
     </label>
   );
 }

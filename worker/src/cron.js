@@ -27,8 +27,8 @@ function fmtDue(t, tz) {
 // The three kinds of reminder. `done` records that this one was dealt with.
 const KINDS = {
   soon: {
-    title: () => '⏰ Sắp hết hạn',
-    body: (t, tz) => `${t.title} — hạn ${fmtDue(t, tz)}`,
+    title: (t) => (t.repeat_unit ? '⏰ Sắp đến kỳ' : '⏰ Sắp hết hạn'),
+    body: (t, tz) => `${t.title} — ${t.repeat_unit ? '' : 'hạn '}${fmtDue(t, tz)}`,
     // Pointless once the deadline has passed: "Đến hạn" takes over from there.
     ttl: (t, now) => (t.due_at - now) / 1000,
     done: 'UPDATE tasks SET reminded_for = due_at WHERE id = ? AND due_at = ?',

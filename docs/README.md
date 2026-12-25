@@ -2,7 +2,7 @@
 
 Bộ tài liệu này đi theo từng luồng: thao tác bắt đầu ở đâu, qua những hàm nào, ghi gì vào database. Danh sách tính năng và cách cài đặt nằm ở [README gốc](../README.md).
 
-Nội dung viết theo code ở commit `1c5f975` (12/2026). Tài liệu nhắc đến tên file và tên hàm, không ghi số dòng, nên bạn tìm theo tên hàm là ra.
+Nội dung viết theo code tháng 12/2026. Tài liệu nhắc đến tên file và tên hàm, không ghi số dòng, nên bạn tìm theo tên hàm là ra.
 
 ## Đọc file nào
 
@@ -108,15 +108,14 @@ Mọi mốc thời gian lưu dạng epoch mili giây.
 | Cache Storage | `todo-v3` | file giao diện, để mở app khi mất mạng |
 | Cache Storage | `todo-push` | đăng ký push hiện tại; service worker cần đọc mà nó không đọc được localStorage |
 
-## Lỗi và giới hạn đã biết
+## Giới hạn đã biết
 
-Những điểm dưới đây rút ra khi đọc code. Bốn mục đầu đã được chạy thử để xác nhận.
+Những điểm dưới đây rút ra khi đọc code. Ba mục đầu đã được chạy thử để xác nhận.
 
-1. **Lỗi: hoàn tác sau khi mở lại một việc đã "Xong hẳn" cho kết quả sai.** Trong trang Việc đã xong, bỏ đánh dấu một việc lặp đã kết thúc rồi bấm **Hoàn tác**: việc không trở lại trạng thái đã kết thúc mà bị tính là làm xong một kỳ và nhảy sang kỳ sau. Lý do: `undoToggle` trong `store.js` gửi `{ done: true }` mà thiếu `finish: true`.
-2. **Hết phiên thì mất thay đổi chưa đồng bộ.** Phiên hết hạn đúng 30 ngày sau khi đăng nhập, dùng app hằng ngày cũng không được gia hạn. Khi server trả 401, app xoá dữ liệu trên máy, gồm cả hàng đợi chưa gửi.
-3. **Sửa việc thì ai gửi sau thắng.** Form gửi lại toàn bộ các trường, kể cả hạn. Một máy offline đang giữ dữ liệu cũ, chỉ sửa tiêu đề của một việc lặp, vẫn có thể kéo hạn về kỳ đã làm xong.
-4. **Lời nhắc không chờ máy nào.** Nếu lúc cron chạy tài khoản chưa bật thông báo trên máy nào, lời nhắc đó vẫn bị đánh dấu là đã gửi.
-5. **Hai request đánh xong gần như cùng lúc.** Server kiểm tra trạng thái rồi mới ghi, hai bước không khoá với nhau. Theo code, việc vẫn chỉ nhảy một kỳ nhưng có thể có hai dòng lịch sử. Bắn 3 request song song, lặp lại 30 lần trên Worker chạy local, chưa lần nào gặp.
+1. **Hết phiên thì mất thay đổi chưa đồng bộ.** Phiên hết hạn đúng 30 ngày sau khi đăng nhập, dùng app hằng ngày cũng không được gia hạn. Khi server trả 401, app xoá dữ liệu trên máy, gồm cả hàng đợi chưa gửi.
+2. **Sửa việc thì ai gửi sau thắng.** Form gửi lại toàn bộ các trường, kể cả hạn. Một máy offline đang giữ dữ liệu cũ, chỉ sửa tiêu đề của một việc lặp, vẫn có thể kéo hạn về kỳ đã làm xong.
+3. **Lời nhắc không chờ máy nào.** Nếu lúc cron chạy tài khoản chưa bật thông báo trên máy nào, lời nhắc đó vẫn bị đánh dấu là đã gửi.
+4. **Hai request đánh xong gần như cùng lúc.** Server kiểm tra trạng thái rồi mới ghi, hai bước không khoá với nhau. Theo code, việc vẫn chỉ nhảy một kỳ nhưng có thể có hai dòng lịch sử. Bắn 3 request song song, lặp lại 30 lần trên Worker chạy local, chưa lần nào gặp.
 
 ## Từ dùng trong tài liệu
 

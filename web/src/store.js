@@ -285,10 +285,12 @@ export function useTaskStore({ onUnauthorized, onError }) {
     async undoToggle(snapshot, wasRecurringCompletion, opId) {
       if (noops.current.has(opId)) return { unchanged: true };
       snapshot = real(snapshot);
-      const { done, dueAt } = snapshot;
+      const { done, dueAt, repeatUnit } = snapshot;
+      // A repeating task is only ever done when it was finished for good, so that is what to go back
+      // to; without `finish` the server would tick off one more period instead.
       const op = wasRecurringCompletion
         ? { type: 'undoComplete', body: { dueAt } }
-        : { type: 'toggle', body: { done, dueAt } };
+        : { type: 'toggle', body: { done, dueAt, finish: done && !!repeatUnit } };
       return perform({ ...op, taskId: snapshot.id, undoes: opId }, (list) => list.map((t) => (t.id === snapshot.id ? pending(snapshot) : t)));
     },
   };

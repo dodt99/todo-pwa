@@ -89,7 +89,8 @@ Thanh **Hoàn tác** hiện 6 giây sau khi đánh xong, bỏ đánh dấu hoặ
 | Xong việc không lặp | `toggle { done: false }` | `done = 0` |
 | Xong một kỳ của việc lặp | `undo-complete { dueAt }` | xoá dòng `completions` mới nhất, trả lại hạn cũ |
 | Xong hẳn | `toggle { done: false }` | `done = 0`, việc lặp tiếp từ hạn cũ |
-| Bỏ đánh dấu | `toggle { done: true, dueAt }` | đánh xong lại (sai với việc đã xong hẳn, xem [lỗi số 1](README.md#lỗi-và-giới-hạn-đã-biết)) |
+| Bỏ đánh dấu việc không lặp | `toggle { done: true, dueAt }` | `done = 1` |
+| Bỏ đánh dấu việc lặp đã xong hẳn | `toggle { done: true, dueAt, finish: true }` | `done = 1`, hạn giữ nguyên |
 | Xoá | `restore` | xoá `deleted_at` |
 
 `undo-complete` chỉ chạy khi dòng `completions` mới nhất đúng là kỳ được yêu cầu; máy khác đã làm thêm kỳ nữa thì trả 409. Lời nhắc nào của hạn cũ đã qua giờ thì được đánh dấu là đã gửi, nên hoàn tác không làm máy kêu một loạt.

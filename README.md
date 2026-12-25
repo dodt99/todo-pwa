@@ -42,6 +42,8 @@
 
 ## Cấu trúc
 
+Muốn hiểu code xử lý từng luồng ra sao, đọc [docs/](docs/README.md).
+
 ```
 shared/
   recurrence.js       quy tắc lặp + tính chuỗi, dùng chung cho worker và web

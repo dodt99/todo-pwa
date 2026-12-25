@@ -93,6 +93,11 @@ test('finishing a recurring task ends it, and reopening brings it back as it was
 
   r = await s.toggle({ done: false, dueAt: s.due + DAY });
   assert.deepEqual([r.task.done, r.task.dueAt, r.task.streak], [false, s.due + DAY, 1]);
+
+  r = await s.toggle({ done: true, finish: true, dueAt: s.due + DAY }); // "Hoàn tác" of the reopening
+  assert.deepEqual([r.task.done, r.task.dueAt], [true, s.due + DAY], 'ended again, on the same period');
+  assert.equal((await s.completions()).length, 1);
+  await s.toggle({ done: false, dueAt: s.due + DAY });
   assert.equal((await s.toggle({ done: true, dueAt: s.due + DAY })).task.dueAt, s.due + 2 * DAY, 'and it repeats again');
 });
 
